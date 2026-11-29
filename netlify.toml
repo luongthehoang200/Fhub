@@ -1,0 +1,22 @@
+[build]
+  command = "npm install && npm run netlify:build"
+  publish = "frontend/dist"
+  functions = "backend/functions"
+
+[dev]
+  port = 8888
+  targetPort = 8080
+  functions = "backend/functions"
+  framework = "#auto"
+  command = "npm run client"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["backend/**/*"]
+  external_node_modules = ["@google/generative-ai", "groq-sdk", "openai", "axios", "mongoose"]
+  
+[build.environment]
+  NODE_VERSION = "20"
+  NPM_FLAGS = "--legacy-peer-deps"
+  NODE_OPTIONS = "--no-warnings"
+
