@@ -23,6 +23,11 @@ const chatSchema = z.object({
   json: z.boolean().default(false),
   maxTokens: z.number().int().min(16).max(8192).default(2048),
   temperature: z.number().min(0).max(1.5).default(0.4),
+  // Optional images attached to the last user message (base64, ~4 MB each).
+  images: z
+    .array(z.object({ mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().max(5_600_000).regex(/^[A-Za-z0-9+/=]+$/) }))
+    .max(2)
+    .optional(),
 });
 
 router.get("/status", (req, res) => {
@@ -35,7 +40,7 @@ router.post(
   rateLimit({ windowMs: 60_000, max: 20, name: "AI requests" }),
   validate(chatSchema),
   asyncHandler(async (req, res) => {
-    const { system, messages, tier, json, maxTokens, temperature } = req.body;
+    const { system, messages, tier, json, maxTokens, temperature, images } = req.body;
     if (!isLlmAvailable()) throw new AppError(503, "LLM_UNAVAILABLE", "The AI service is not configured.");
     if (remainingBudget(req.user._id) <= 0) {
       throw new AppError(429, "BUDGET_EXCEEDED", "You have used today's AI budget. Try again tomorrow.");
@@ -44,7 +49,19 @@ router.post(
     const lc = [];
     const sys = [system, json ? "Respond with a single valid JSON object and nothing else." : null].filter(Boolean).join("\n\n");
     if (sys) lc.push(new SystemMessage(sys));
-    for (const m of messages) lc.push(m.role === "user" ? new HumanMessage(m.content) : new AIMessage(m.content));
+    messages.forEach((m, i) => {
+      if (m.role !== "user") return lc.push(new AIMessage(m.content));
+      const isLast = i === messages.length - 1;
+      if (!isLast || !images?.length) return lc.push(new HumanMessage(m.content));
+      lc.push(
+        new HumanMessage({
+          content: [
+            { type: "text", text: m.content },
+            ...images.map((img) => ({ type: "image_url", image_url: { url: `data:${img.mimeType};base64,${img.data}` } })),
+          ],
+        })
+      );
+    });
 
     const model = getChatModel({ tier, temperature, maxTokens });
     const reply = await model.invoke(lc);

@@ -110,6 +110,18 @@ describe("LLM relay (/api/llm)", () => {
     await agent.post("/api/llm/chat").send({ messages: [{ role: "system", content: "x" }] }).expect(400);
   });
 
+  it("attaches images to the last user message and rejects bad image data", async () => {
+    let seen;
+    setModelFactory(() => new ScriptedChatModel({ respond: (messages) => { seen = messages.at(-1).content; return "a chart"; } }));
+    const app = makeApp();
+    const { agent } = await loginAs(app);
+    const ok = await agent.post("/api/llm/chat").send({ messages: [{ role: "user", content: "what is this?" }], images: [{ mimeType: "image/png", data: "iVBORw0KGgo=" }] });
+    expect(ok.status).toBe(200);
+    expect(seen[1]).toEqual({ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } });
+    await agent.post("/api/llm/chat").send({ messages: [{ role: "user", content: "x" }], images: [{ mimeType: "text/html", data: "PGI+" }] }).expect(400);
+    await agent.post("/api/llm/chat").send({ messages: [{ role: "user", content: "x" }], images: [{ mimeType: "image/png", data: "not base64!" }] }).expect(400);
+  });
+
   it("is unavailable without a provider and requires login", async () => {
     setModelFactory(null);
     const app = makeApp();
