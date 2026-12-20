@@ -5,7 +5,7 @@ import SignUp from "@/views/Authentication/SignUpPage.vue";
 import Home from "@/views/Home/HomePage.vue";
 import ChatPage from "@/views/Chat/ChatPage.vue";
 import SideBar from "@/components/Basic/SideBar.vue";
-import PricingPage from "@/views/Unused/PricingPage.vue";
+import PricingPage from "@/views/Home/PricingPage.vue";
 import AboutTechnologyPage from "@/views/Overview/AboutTechnologyPage.vue";
 import StockSimulator from "@/views/FinInvest/StockSimulatorPage.vue";
 import RiskAnalysis from "@/views/FinManage/RiskAnalysisPage.vue";
@@ -22,6 +22,7 @@ import NotificationCenter from "@/views/Home/NotificationCenter.vue";
 import SubscriptionPage from "@/views/Subscription/SubscriptionPage.vue";
 
 import CalculatorsPage from "@/views/FinManage/CalculatorsPage.vue";
+const AgentsPage = () => import("@/views/Agents/AgentsPage.vue");
 
 const routes = [
   {
@@ -74,6 +75,12 @@ const routes = [
     path: "/stock-simulator",
     name: "StockSimulator",
     component: StockSimulator,
+    meta: { requiresAuth: true },
+  },
+  {
+    path: "/agents",
+    name: "Agents",
+    component: AgentsPage,
     meta: { requiresAuth: true },
   },
   {
