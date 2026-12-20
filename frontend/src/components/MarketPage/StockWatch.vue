@@ -68,7 +68,6 @@ const md = new MarkdownIt({
   typographer: true,
 })
 
-const apiKey = process.env.VUE_APP_STOCK_KEY;
 
 export default {
   name: 'StockWatch',

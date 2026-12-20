@@ -200,8 +200,7 @@ import {
   getRelevantQuestions,
 } from "@/services/serperService.js";
 import api from "@/utils/api";
-import OpenAI from "openai";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { serverGenAI, fileToBase64 } from "@/services/serverAI";
 
 import * as pdfjsLib from "pdfjs-dist";
 import { GlobalWorkerOptions } from "pdfjs-dist/build/pdf";
@@ -209,8 +208,8 @@ import { has } from "lodash";
 
 GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
 
-const GEMINI_API_KEY = process.env.VUE_APP_GEMINI_API_KEY;
-const geminiAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+// AI calls go through the backend (see services/serverAI.js).
+const geminiAI = serverGenAI;
 
 export default {
   name: "ChatComponent",
@@ -353,12 +352,6 @@ export default {
         this.pushSloganMessage();
       }
     },
-	},
-	created() {
-		this.openai = new OpenAI({
-			apiKey: process.env.VUE_APP_OPENAI_API_KEY,
-			dangerouslyAllowBrowser: true,
-		});
 	},
 	methods: {
     pushSloganMessage() {
@@ -974,12 +967,7 @@ Please provide a comprehensive answer that:
           let coinData = [];
           try {
             const res = await axios.get(
-              "https://api.coinranking.com/v2/coins?timePeriod=7d",
-              {
-                headers: {
-                  "x-access-token": process.env.VUE_APP_COINRANKING_KEY,
-                },
-              }
+              `${VENDOR_RELAY}/coinranking/coins?timePeriod=7d`
             );
             coinData = res.data.data.coins;
           } catch (err) {
@@ -1075,7 +1063,6 @@ Please provide a comprehensive answer that:
               status: "For Sale",
             },
           ];
-          // const API_KEY = process.env.VUE_APP_REAL_ESTATE_KEY;
           // const BASE_URL = "https://api.rentcast.io/v1/listings/sale";
           // try {
           // 	const response = await axios.get(BASE_URL, {
@@ -1126,7 +1113,7 @@ Please provide a comprehensive answer that:
           try {
             const stockCode = this.extractStockCode(gptDefine)[0];
             const stockResponse = await axios.get(
-              `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${stockCode}&apikey=${process.env.VUE_APP_ALPHA_VANTAGE_API_KEY}`
+              `${VENDOR_RELAY}/alphavantage/query?function=GLOBAL_QUOTE&symbol=${stockCode}`
             );
             const price = stockResponse.data["Global Quote"]["05. price"];
             const timeStamp = new Date().toLocaleTimeString();
@@ -1491,28 +1478,9 @@ Your goal is to make finance feel easy, human, and slightly enjoyable, while sti
       try {
         let result = null;
         if (file.type.startsWith("image/")) {
-          try {
-            result = await this.analyzeImageOpenAI(file, newMessage);
-          } catch (err) {
-            console.error(
-              "OpenAI failed to anylyze image, switching to Gemini:",
-              err
-            );
-            result = await this.analyzeImageGemini(file, newMessage);
-          }
+          result = await this.analyzeImageGemini(file, newMessage);
         } else if (file.type === "application/pdf") {
-          try {
-            result = await this.analyzePDFOpenAI(file, newMessage);
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error("OpenAI timeout")), 3000)
-            );
-          } catch (err) {
-            console.error(
-              "OpenAI failed to anylyze pdf, switching to Gemini:",
-              err
-            );
-            result = await this.analyzePDFGemini(file, newMessage);
-          }
+          result = await this.analyzePDFGemini(file, newMessage);
         } else {
           throw new Error("Unsupported file type");
         }
@@ -1529,36 +1497,8 @@ Your goal is to make finance feel easy, human, and slightly enjoyable, while sti
       this.isLoading = false;
     },
 
-    async analyzeImageOpenAI(file, newMessage) {
-      const base64Image = await this.readFileAsBase64(file);
-      const response = await this.openai.chat.completions.create({
-        model: "gpt-4o",
-        messages: [
-          {
-            role: "system",
-            content: `Bạn là FinBud — một trợ lý tài chính thông minh, thân thiện, chuyên nói chuyện bằng tiếng Việt.
-            Tuy nhiên, nếu người dùng dùng ngôn ngữ khác, bạn có thể phản hồi bằng ngôn ngữ đó cho phù hợp.
-            Hãy luôn trả lời một cách vui vẻ, dễ hiểu, như một người bạn đáng tin cậy của Gen Z. 😎
-            Nếu tin nhắn người dùng không rõ ràng, hãy lịch sự nhắc họ viết lại rõ hơn, và phản hồi bằng **tiếng Việt**.`,
-            role: "user",
-            content: [
-              { type: "text", text: newMessage },
-              {
-                type: "image_url",
-                image_url: {
-                  url: `data:image/jpeg;base64,${base64Image}`,
-                },
-              },
-            ],
-          },
-        ],
-        max_tokens: 300,
-      });
-      return response.choices[0].message.content;
-    },
-
     async analyzeImageGemini(file, newMessage) {
-      const base64Image = await this.readFileAsBase64(file);
+      const base64Image = await fileToBase64(file);
       const model = geminiAI.getGenerativeModel({ model: "gemini-1.5-flash" });
       const systemPrompt = `
 Bạn là FinBud — trợ lý tài chính. 
@@ -1585,41 +1525,6 @@ Bạn là FinBud — trợ lý tài chính.
         ],
       });
       return result.response.candidates[0].content.parts[0].text;
-    },
-
-    async analyzePDFOpenAI(file, newMessage) {
-      const uploadedFile = await this.openai.files.create({
-        file,
-        purpose: "user_data",
-      });
-
-      const response = await this.openai.responses.create({
-        model: "gpt-4o",
-        input: [
-          {
-            role: "system",
-            content: `Bạn là FinBud — một trợ lý tài chính thông minh, thân thiện, chuyên nói chuyện bằng tiếng Việt.
-					Tuy nhiên, nếu người dùng dùng ngôn ngữ khác, bạn có thể phản hồi bằng ngôn ngữ đó cho phù hợp.
-					Hãy luôn trả lời một cách vui vẻ, dễ hiểu, như một người bạn đáng tin cậy của Gen Z. 😎
-					Nếu tin nhắn người dùng không rõ ràng, hãy lịch sự nhắc họ viết lại rõ hơn, và phản hồi bằng **tiếng Việt**.`,
-            role: "user",
-            content: [
-              {
-                type: "input_file",
-                file_id: uploadedFile.id,
-              },
-              {
-                type: "input_text",
-                text: newMessage,
-              },
-            ],
-          },
-        ],
-      });
-
-      // Clean up
-      await this.openai.files.del(uploadedFile.id);
-      return response.output_text;
     },
 
     async analyzePDFGemini(file, newMessage) {

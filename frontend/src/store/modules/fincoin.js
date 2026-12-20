@@ -47,24 +47,15 @@ const actions = {
     }
   },
 
-  async earnFinCoins(
-    { commit },
-    { amount, source, sourceId = null, description = "" }
-  ) {
+  // Rewards are defined on the server; the client only names the reason.
+  async earnFinCoins({ commit }, { source, sourceId = null }) {
     commit("SET_LOADING", true);
     try {
       const response = await axios.post(
         `${process.env.VUE_APP_DEPLOY_URL}/earn`,
-        {
-          amount,
-          source,
-          source_id: sourceId,
-          description,
-        },
+        { source, source_id: sourceId },
         { withCredentials: true }
       );
-
-      console.log("response", response);
 
       // Update the balance locally
       commit("SET_BALANCE", response.data.new_balance);

@@ -1,9 +1,7 @@
+import { VENDOR_RELAY } from "@/services/vendorApi";
 // src/services/marketDataService.js
 import axios from 'axios';
 
-const ALPHA_VANTAGE_KEY = process.env.VUE_APP_ALPHA_VANTAGE_KEY;
-const COINRANKING_KEY = process.env.VUE_APP_COINRANKING_KEY;
-const REAL_ESTATE_API_KEY = process.env.VUE_APP_REAL_ESTATE_KEY;
 
 // Fallback stock data to prevent errors
 const fallbackStockData = [
@@ -85,14 +83,9 @@ export async function fetchStockQuote(symbols = [
 
 // Helper function to fetch from Alpha Vantage (without company names)
 async function fetchFromAlphaVantage(symbols) {
-  if (!ALPHA_VANTAGE_KEY) {
-    console.warn('Alpha Vantage API key not found');
-    throw new Error('No API key');
-  }
-
   const requests = symbols.map(symbol =>
     axios.get(
-      `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${symbol}&apikey=${ALPHA_VANTAGE_KEY}`,
+      `${VENDOR_RELAY}/alphavantage/query?function=GLOBAL_QUOTE&symbol=${symbol}`,
       { timeout: 10000 }
     ).catch(error => {
       console.warn(`Failed to fetch data for ${symbol}:`, error.message);
@@ -170,15 +163,9 @@ function getFallbackStockDataWithNames(symbols) {
 
 export async function fetchCryptoList() {
   try {
-    if (!COINRANKING_KEY) {
-      console.warn('Coinranking API key not found, using fallback data');
-      return getFallbackCryptoData();
-    }
-
     const res = await axios.get(
-      'https://api.coinranking.com/v2/coins?timePeriod=7d',
+      `${VENDOR_RELAY}/coinranking/coins?timePeriod=7d`,
       { 
-        headers: { 'x-access-token': COINRANKING_KEY },
         timeout: 10000
       }
     );

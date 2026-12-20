@@ -1,11 +1,11 @@
+import { VENDOR_RELAY } from "@/services/vendorApi";
 import axios from "axios";
 
 const fetchStockPrice = async (stockCode) => {
   try {
-    const apiKey = process.env.VUE_APP_STOCK_API_KEY;
-    const apiUrl = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${stockCode}&apikey=${apiKey}`;
+    const apiUrl = `${VENDOR_RELAY}/alphavantage/query?function=GLOBAL_QUOTE&symbol=${stockCode}`;
     console.log(
-      `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${stockCode}&apikey=${apiKey}`
+      `${VENDOR_RELAY}/alphavantage/query?function=GLOBAL_QUOTE&symbol=${stockCode}`
     );
     const response = await axios.get(apiUrl);
     if (response.data.Note) {
@@ -31,9 +31,8 @@ const fetchStockPrice = async (stockCode) => {
 
 const fetchSimBannerStockData = async (stockCode) => {
   try {
-    const apiKey = process.env.VUE_APP_STOCK_API_KEY;
-    const priceUrl = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${stockCode}&apikey=${apiKey}`;
-    const fundamentalsUrl = `https://www.alphavantage.co/query?function=OVERVIEW&symbol=${stockCode}&apikey=${apiKey}`;
+    const priceUrl = `${VENDOR_RELAY}/alphavantage/query?function=GLOBAL_QUOTE&symbol=${stockCode}`;
+    const fundamentalsUrl = `${VENDOR_RELAY}/alphavantage/query?function=OVERVIEW&symbol=${stockCode}`;
 
     const [priceResponse, fundamentalsResponse] = await Promise.all([
       axios.get(priceUrl),
@@ -64,13 +63,12 @@ const fetchSimBannerStockData = async (stockCode) => {
 
 const fetchSimBannerStockDatav2 = async (stockCode) => {
   try {
-    const apiKey = process.env.VUE_APP_STOCK_API_KEY_POLYGON;
 
-    const priceUrl = `https://api.polygon.io/v2/aggs/ticker/${stockCode}/prev?adjusted=true&apiKey=${apiKey}`;
+    const priceUrl = `${VENDOR_RELAY}/polygon/v2/aggs/ticker/${stockCode}/prev?adjusted=true`;
 
-    const fundamentalsUrl = `https://api.polygon.io/vX/reference/financials?ticker=${stockCode}&apiKey=${apiKey}`;
+    const fundamentalsUrl = `${VENDOR_RELAY}/polygon/vX/reference/financials?ticker=${stockCode}`;
 
-    const tickerDetailsUrl = `https://api.polygon.io/v3/reference/tickers/${stockCode}?apiKey=${apiKey}`;
+    const tickerDetailsUrl = `${VENDOR_RELAY}/polygon/v3/reference/tickers/${stockCode}`;
 
     const [priceResponse, fundamentalsResponse, tickerDetailsResponse] =
       await Promise.all([
@@ -116,40 +114,9 @@ const fetchSimBannerStockDatav2 = async (stockCode) => {
 
 const fetchSimBannerStockDatav3 = async (stockCode) => {
   try {
-    const apiKey = process.env.VUE_APP_STOCK_API_KEY_FINNHUB;
-    
-    // Skip Finnhub API calls if no API key is available
-    if (!apiKey) {
-      console.warn('Finnhub API key not available, skipping external API calls');
-      return null;
-    }
-
-    console.log(`[Finnhub Service] Fetching data for: ${stockCode}`);
-    console.log(`[Finnhub Service] API Key present: ${!!apiKey}`);
-
-    if (!apiKey) {
-      console.error(
-        "[Finnhub Service] Missing API key: VUE_APP_STOCK_API_KEY_FINNHUB"
-      );
-      return null;
-    }
-
-    const quoteUrl = `https://finnhub.io/api/v1/quote?symbol=${stockCode}&token=${apiKey}`;
-    const metricUrl = `https://finnhub.io/api/v1/stock/metric?symbol=${stockCode}&metric=all&token=${apiKey}`;
-    const profileUrl = `https://finnhub.io/api/v1/stock/profile2?symbol=${stockCode}&token=${apiKey}`;
-
-    console.log(
-      `[Finnhub Service] Quote URL: ${quoteUrl.replace(apiKey, "[API_KEY]")}`
-    );
-    console.log(
-      `[Finnhub Service] Metric URL: ${metricUrl.replace(apiKey, "[API_KEY]")}`
-    );
-    console.log(
-      `[Finnhub Service] Profile URL: ${profileUrl.replace(
-        apiKey,
-        "[API_KEY]"
-      )}`
-    );
+    const quoteUrl = `${VENDOR_RELAY}/finnhub/quote?symbol=${stockCode}`;
+    const metricUrl = `${VENDOR_RELAY}/finnhub/stock/metric?symbol=${stockCode}&metric=all`;
+    const profileUrl = `${VENDOR_RELAY}/finnhub/stock/profile2?symbol=${stockCode}`;
 
     const [quoteResponse, metricResponse, profileResponse] = await Promise.all([
       axios.get(quoteUrl),

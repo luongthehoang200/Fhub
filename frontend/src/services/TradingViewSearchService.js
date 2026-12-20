@@ -1,3 +1,4 @@
+import { VENDOR_RELAY } from "@/services/vendorApi";
 /**
  * TradingView-compatible Stock Search Service
  * Maps Alpha Vantage data to TradingView format for consistency
@@ -63,12 +64,11 @@ export class TradingViewSearchService {
   static async searchStocks(query) {
     try {
       // Try Alpha Vantage with proper exchange mapping
-      const alphaVantageKey = process.env.VUE_APP_ALPHA_VANTAGE_API_KEY;
-      if (alphaVantageKey) {
+      {
         const response = await fetch(
-          `https://www.alphavantage.co/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(
+          `${VENDOR_RELAY}/alphavantage/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(
             query
-          )}&apikey=${alphaVantageKey}`
+          )}`
         );
 
         if (response.ok) {

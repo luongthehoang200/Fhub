@@ -1,9 +1,5 @@
 // Mock pestle.js - không cần API keys
-import { GoogleGenAI } from "@google/genai";
 
-// Mock API key để tránh lỗi
-const GEMINI_API_KEY = process.env.VUE_APP_GEMINI_API_KEY || "mock-gemini-key";
-const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
 
 // PESTLE categories
 const PESTLE_CATEGORIES = ["Political", "Economic", "Social", "Technological", "Legal", "Environmental"];

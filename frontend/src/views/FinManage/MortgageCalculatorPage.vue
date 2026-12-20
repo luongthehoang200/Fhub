@@ -150,11 +150,11 @@
 </template>
 
 <script>
+import { gptServices } from "@/services/gptServices";
 import { Chart, PieController, ArcElement, Tooltip, Legend } from 'chart.js';
 import axios from 'axios';
 import ChartLoader from '@/components/Common/ChartLoader.vue';
 
-//const ZillowKey = process.env.VUE_APP_ZILLOW_KEY;
 
 Chart.register(PieController, ArcElement, Tooltip, Legend);
 
@@ -319,7 +319,6 @@ export default {
       }, 500);
     },
     async generateMortgageInsights() {
-      const url = "https://openrouter.ai/api/v1/chat/completions";
       try {
         const systemPrompt = this.$i18n.locale === "vi" 
           ? "Bạn là một chuyên gia tài chính đang phân tích khoản vay thế chấp. Hãy đưa ra lời khuyên bằng tiếng Việt."
@@ -349,9 +348,7 @@ export default {
             - Monthly Payment: $${this.calculateMonthlyPayment}
             Provide 2-3 sentences of insights. Keep it concise and actionable.`;
 
-        const response = await axios.post(url, {
-          model: "deepseek/deepseek-chat:free",
-          messages: [
+        const response = await gptServices([
             {
               role: "system",
               content: systemPrompt
@@ -360,16 +357,9 @@ export default {
               role: "user",
               content: userPrompt
             }
-          ]
-        }, {
-          headers: {
-            'Authorization': `Bearer ${process.env.VUE_APP_DEEPSEEK_API_KEY}`,
-            "Content-Type": "application/json",
-            "Accept": "application/json"
-          }
-        });
+          ]);
 
-        return response.data.choices[0].message.content;
+        return response;
       } catch (error) {
         console.error("Error generating mortgage insights:", error);
         return this.$i18n.locale === "vi" 

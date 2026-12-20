@@ -1,7 +1,6 @@
 <script>
+import { VENDOR_RELAY } from "@/services/vendorApi";
 import axios from 'axios';
-const cryptoApiKey = process.env.VUE_APP_ALPHA_VANTAGE_API_KEY; // alphavantage
-const stockApiKey = process.env.VUE_APP_STOCK_DATA_KEY; //stockdata.org 
 export default {
     name: 'Update',
     data() {
@@ -23,7 +22,7 @@ export default {
             }
         },
         async fetchStockPrice(stockSymbol) {
-            const urlStock = `https://api.stockdata.org/v1/data/eod?symbols=${stockSymbol}&api_token=${stockApiKey}&date_from=2024-06-25`;
+            const urlStock = `${VENDOR_RELAY}/stockdata/data/eod?symbols=${stockSymbol}&date_from=2024-06-25`;
             try {
                 const res = await axios.get(urlStock)
                 return res.data;
@@ -59,7 +58,7 @@ export default {
             }
         },
         async fetchCryptoPrice(symbol) {
-            const urlCrypto = `https://www.alphavantage.co/query?function=DIGITAL_CURRENCY_DAILY&symbol=${symbol}&market=EUR&apikey=demo`;
+            const urlCrypto = `${VENDOR_RELAY}/alphavantage/query?function=DIGITAL_CURRENCY_DAILY&symbol=${symbol}&market=EUR`;
             try {
                 const res = await axios.get(urlCrypto, {
                     headers: { 'User-Agent': 'request' }

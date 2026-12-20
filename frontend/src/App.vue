@@ -219,35 +219,21 @@ export default {
     },
     showEventHubGreeting() {},
     async checkDailyLoginReward() {
-      // TEMPORARILY DISABLED - FinCoin /earn endpoint causing 500 errors and logging out users
-      // The /earn endpoint requires MongoDB which may not be properly connected
-      // TODO: Re-enable after fixing MongoDB connection for FinCoin transactions
-      console.log("Daily login reward check disabled - preventing session logout issue");
-      return;
-      
-      /* const lastLogin = localStorage.getItem("lastLoginDate");
+      // The server decides the amount and allows one claim per day (409 after).
       const today = new Date().toISOString().split("T")[0];
-
-      if (!lastLogin || lastLogin !== today) {
-        try {
-          await this.$store.dispatch("finCoin/earnFinCoins", {
-            amount: 5,
-            source: "daily_login",
-            description: "Daily login reward",
-          });
-
-          localStorage.setItem("lastLoginDate", today);
-
-          this.$notify({
-            title: "Daily Login Reward",
-            message: "You earned 5 FinCoins for logging in today!",
-            type: "success",
-            duration: 3000,
-          });
-        } catch (error) {
-          console.error("Failed to award daily login FinCoins:", error);
-        }
-      } */
+      if (localStorage.getItem("lastLoginDate") === today) return;
+      try {
+        const result = await this.$store.dispatch("finCoin/earnFinCoins", { source: "daily_login" });
+        localStorage.setItem("lastLoginDate", today);
+        this.$notify?.({
+          title: "Daily Login Reward",
+          message: `You earned ${result.transaction?.amount ?? 5} FinCoins for logging in today!`,
+          type: "success",
+          duration: 3000,
+        });
+      } catch (error) {
+        if (error.response?.status === 409) localStorage.setItem("lastLoginDate", today);
+      }
     },
     handleLogoClick() {
       this.showLoadingPage = true;

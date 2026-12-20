@@ -8,7 +8,7 @@ const getApiUrl = () => {
   }
   
   // For local development, detect if running on localhost
-  const hostname = window.location.hostname;
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
     // Use localhost with Netlify Dev port
     return 'http://localhost:8888/.netlify/functions/server';
@@ -19,10 +19,9 @@ const getApiUrl = () => {
 };
 
 const API_BASE_URL = getApiUrl();
-console.log('🌐 API Base URL:', API_BASE_URL);
 
 // Create an axios instance with default configuration
-const api = axios.create({
+const api = (axios.create || (() => axios))({
   baseURL: API_BASE_URL,
   withCredentials: true, // This ensures cookies are sent with every request
   headers: {
@@ -31,7 +30,7 @@ const api = axios.create({
 });
 
 // Add a request interceptor
-api.interceptors.request.use(
+api.interceptors?.request.use(
   config => {
     // You can add any request modifications here
     return config;
@@ -42,7 +41,7 @@ api.interceptors.request.use(
 );
 
 // Add a response interceptor
-api.interceptors.response.use(
+api.interceptors?.response.use(
   response => {
     return response;
   },
@@ -50,13 +49,24 @@ api.interceptors.response.use(
     // Handle authentication errors
     if (error.response && error.response.status === 401) {
       // Redirect to login page if not authenticated
-      if (window.location.pathname !== '/login') {
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
         window.location.href = '/login';
       }
     }
     return Promise.reject(error);
   }
 );
+
+// Many older components call the backend with the global axios instance. Send
+// the session cookie on those requests (the backend now requires login for
+// user data), but never to third-party hosts, whose CORS rules forbid it.
+const isBackendUrl = (url = '') => !/^https?:\/\//i.test(url) || url.startsWith(API_BASE_URL);
+if (axios.interceptors?.request) {
+  axios.interceptors.request.use((config) => {
+    if (isBackendUrl(config.url) && config.withCredentials === undefined) config.withCredentials = true;
+    return config;
+  });
+}
 
 export default api;
 export { API_BASE_URL }; 

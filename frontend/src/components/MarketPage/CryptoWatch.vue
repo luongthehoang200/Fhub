@@ -107,7 +107,7 @@
 import axios from "axios";
 import TopSeries from "../MarketPage/TopSeries.vue";
 import CryptoPopup from "../MarketPage/CryptoPopup.vue";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { serverGenAI } from "@/services/serverAI";
 import MarkdownIt from 'markdown-it'
 
 const md = new MarkdownIt({
@@ -117,9 +117,7 @@ const md = new MarkdownIt({
 })
 
 const DEPLOY_URL = process.env.VUE_APP_DEPLOY_URL;
-const BINANCE_API_KEY = process.env.VUE_APP_BINANCE_API_KEY;
-const apiKey = process.env.VUE_APP_GEMINI_API_KEY;
-const genAI = new GoogleGenerativeAI(apiKey);
+const genAI = serverGenAI; // via the backend; public Binance market data needs no key
 
 export default {
   name: "CryptoWatch",
@@ -336,7 +334,6 @@ export default {
           url: "https://api.binance.us/api/v3/ticker/24hr",
           method: "GET",
           headers: {
-            "X-MBX-APIKEY": BINANCE_API_KEY,
             Accept: "application/json",
           },
         });
