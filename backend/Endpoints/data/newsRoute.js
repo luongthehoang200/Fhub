@@ -1,6 +1,7 @@
 import express from 'express';
 import axios from 'axios';
 import dotenv from 'dotenv';
+import { logger } from "../../src/lib/logger.js";
 
 dotenv.config();
 const newsRoute = express.Router();
@@ -37,7 +38,7 @@ newsRoute.get('/news', async (req, res) => {
 
         return canDisplay ? article : null;
       } catch (error) {
-        console.error('Error checking article URL:', article.url, error.message);
+        logger.error('Error checking article URL:', article.url, error.message);
         return null;
       }
     });
@@ -46,17 +47,20 @@ newsRoute.get('/news', async (req, res) => {
 
     return res.status(200).json({ articles: validArticles });
   } catch (error) {
-    console.error('Error processing URLs:', error.message);
-    return res.status(500).json({ error: 'Failed to process URLs', details: error.message });
+    logger.error('Error processing URLs:', error.message);
+    return res.status(500).json({ error: 'Failed to process URLs' });
   }
 });
 
 
 newsRoute.post('/news', async (req, res) => {
   const keyword = req.body["keyword"];
-  console.log(keyword);
-  const newsApiKey = process.env.VUE_APP_NEWS_API_KEY;
-  const newsApiUrl = `https://newsapi.org/v2/everything?q=${keyword}&apiKey=${newsApiKey}`;
+  logger.debug(keyword);
+  const newsApiKey = process.env.NEWS_API_KEY || process.env.VUE_APP_NEWS_API_KEY;
+  if (typeof keyword !== 'string' || !keyword.trim() || keyword.length > 200) {
+    return res.status(400).json({ error: 'A keyword is required' });
+  }
+  const newsApiUrl = `https://newsapi.org/v2/everything?q=${encodeURIComponent(keyword)}&apiKey=${newsApiKey}`;
 
   try {
     const newsResponse = await axios.get(newsApiUrl);
@@ -86,7 +90,7 @@ newsRoute.post('/news', async (req, res) => {
 
         return canDisplay ? article : null;
       } catch (error) {
-        console.error('Error checking article URL:', article.url, error.message);
+        logger.error('Error checking article URL:', article.url, error.message);
         return null;
       }
     });
@@ -95,8 +99,8 @@ newsRoute.post('/news', async (req, res) => {
 
     return res.status(200).json({ articles: validArticles });
   } catch (error) {
-    console.error('Error processing URLs:', error.message);
-    return res.status(500).json({ error: 'Failed to process URLs', details: error.message });
+    logger.error('Error processing URLs:', error.message);
+    return res.status(500).json({ error: 'Failed to process URLs' });
   }
 });
 

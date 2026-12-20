@@ -4,6 +4,7 @@ import UserHolding from '../../Database_Schema/finance/UserHolding.js';
 import User from '../../Database_Schema/core/User.js';
 import validateRequest from '../../utils/validation/validateRequest.js';
 import { isAuthenticated, isAdmin, isOwnerOrAdmin } from '../../middleware/auth.js';
+import { logger } from "../../src/lib/logger.js";
 
 const portfolioRoute = express.Router();
 
@@ -14,10 +15,9 @@ portfolioRoute.route('/portfolios')
     })
     
 portfolioRoute.route('/portfolios/:userId')
-    // .get(isAuthenticated, async (req, res) => { 
-    .get(async (req, res) => {
+    .get(isOwnerOrAdmin, async (req, res) => {
         const userId = req.params.userId;
-        console.log('in /portfolios/:userId Route (GET) portfolio with userId: ' + JSON.stringify(userId));
+        logger.debug('in /portfolios/:userId Route (GET) portfolio with userId: ' + JSON.stringify(userId));
         try {
             let portfolio = await Portfolio.findOne({ userId: userId });
             if (!portfolio) {
@@ -72,16 +72,15 @@ portfolioRoute.route('/portfolios/:userId')
 
             return res.status(200).json(portfolioObj);
         } catch (err) {
-            return res.status(501).send(`Unexpected error occurred when looking for portfolio with userId: ${userId} in database: ${err}`);
+            return res.status(500).send(`Unexpected error occurred when looking for portfolio with userId: ${userId} in database`);
         }
     })
 
 
 portfolioRoute.route('/holdings/:userId')
-    // .get(isAuthenticated, async (req, res) => { 
-    .get(async (req, res) => {
+    .get(isOwnerOrAdmin, async (req, res) => {
         const userId = req.params.userId;
-        console.log('in /holdings/:userId Route (GET) holdings with userId: ' + JSON.stringify(userId));
+        logger.debug('in /holdings/:userId Route (GET) holdings with userId: ' + JSON.stringify(userId));
         try {
             const userHolding = await UserHolding.findOne({userId: userId});
             if (!userHolding) {
@@ -107,11 +106,10 @@ portfolioRoute.route('/holdings/:userId')
             }
         };
         removeIdFields(userHoldingObj);
-        console.log(process.env.VUE_APP_STOCK_API_KEY_FINNHUB)
         return res.status(200).json(userHoldingObj);
 
         } catch (err) {
-            return res.status(501).send(`Unexpected error occurred when looking for holdings with userId: ${userId} in database: ${err}`);
+            return res.status(500).send(`Unexpected error occurred when looking for holdings with userId: ${userId} in database`);
         }
     })
 

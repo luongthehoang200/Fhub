@@ -56,7 +56,14 @@ const userSchema = new mongoose.Schema({
   bank_accounts: {
     type: [String],
     default: [],
-  }
+  },
+  // Linked bank (Plaid). The access token is encrypted and never sent to clients.
+  plaid: {
+    itemId: String,
+    accessTokenEnc: String,
+    cursor: String,
+    linkedAt: Date,
+  },
 });
 
 // Hash password before saving user
@@ -95,6 +102,32 @@ userSchema.methods.comparePassword = async function (enteredPassword) {
     return false;
   }
 };
+
+// Query updates (updateOne, findOneAndUpdate...) skip the "save" hook above, so a
+// password written through them would be stored in plain text. Hash it here too.
+async function hashPasswordInUpdate() {
+  const update = this.getUpdate() || {};
+  const set = update.$set || update;
+  const plain = set["accountData.password"] ?? set.accountData?.password;
+  if (!plain) return;
+  const hashed = await bcryptjs.hash(plain, 10);
+  if (set["accountData.password"] !== undefined) set["accountData.password"] = hashed;
+  else set.accountData.password = hashed;
+}
+userSchema.pre(["updateOne", "updateMany", "findOneAndUpdate"], hashPasswordInUpdate);
+
+// Never send secrets to a client, whichever route serializes the user.
+function stripSecrets(doc, ret) {
+  if (ret.accountData) {
+    delete ret.accountData.password;
+    delete ret.accountData.securityAnswer;
+  }
+  delete ret.bank_accounts;
+  delete ret.plaid;
+  return ret;
+}
+userSchema.set("toJSON", { transform: stripSecrets });
+userSchema.set("toObject", { transform: stripSecrets });
 
 const User = mongoose.model("User", userSchema);
 export default User;

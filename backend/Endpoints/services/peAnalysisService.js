@@ -1,5 +1,6 @@
 import express from 'express';
 import axios from 'axios';
+import { logger } from "../../src/lib/logger.js";
 
 const peAnalysisRoute = express.Router();
 
@@ -82,7 +83,7 @@ peAnalysisRoute.post('/analyze-deal', async (req, res) => {
 
     res.json({ success: true, data: result });
   } catch (error) {
-    console.error('Deal analysis error:', error);
+    logger.error('Deal analysis error:', error);
     res.status(500).json({ error: 'Failed to analyze deal' });
   }
 });
@@ -116,7 +117,7 @@ peAnalysisRoute.post('/lbo-model', async (req, res) => {
 
     res.json({ success: true, data: lboModel });
   } catch (error) {
-    console.error('LBO calculation error:', error);
+    logger.error('LBO calculation error:', error);
     res.status(500).json({ error: 'Failed to calculate LBO model' });
   }
 });
@@ -130,7 +131,7 @@ peAnalysisRoute.post('/generate-memo', async (req, res) => {
     
     res.json({ success: true, data: memo });
   } catch (error) {
-    console.error('Memo generation error:', error);
+    logger.error('Memo generation error:', error);
     res.status(500).json({ error: 'Failed to generate deal memo' });
   }
 });
@@ -145,7 +146,7 @@ peAnalysisRoute.get('/market-intelligence/:sector', async (req, res) => {
     
     res.json({ success: true, data: intelligence });
   } catch (error) {
-    console.error('Market intelligence error:', error);
+    logger.error('Market intelligence error:', error);
     res.status(500).json({ error: 'Failed to fetch market intelligence' });
   }
 });
@@ -164,7 +165,7 @@ peAnalysisRoute.get('/comparable-deals', async (req, res) => {
     
     res.json({ success: true, data: comparables });
   } catch (error) {
-    console.error('Comparables error:', error);
+    logger.error('Comparables error:', error);
     res.status(500).json({ error: 'Failed to fetch comparable deals' });
   }
 });

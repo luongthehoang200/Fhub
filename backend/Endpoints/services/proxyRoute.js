@@ -1,51 +1,48 @@
-import express from 'express';
-import axios from 'axios';
-import { timeout } from 'd3';
+import express from "express";
+import axios from "axios";
+import { rateLimit } from "../../src/middleware/rateLimit.js";
 
+// A narrow relay for public market-data endpoints that block browser CORS.
+// It used to fetch ANY URL with ANY headers, which let anyone use the server to
+// reach internal addresses (SSRF). Now: fixed hosts, GET only, no client headers.
 const proxyRoute = express.Router();
 
-proxyRoute.all('/proxy', async (req, res) => {
-    console.log('in proxy route');
-    try {
-        const targetUrl = req.body.url;
-        if(!targetUrl){
-            return res.status(400).send('No target URL provided');
-        }
-        const method = req.body.method.toLowerCase();
-        // Set up the configuration for the axios request
-        let config = {
-            method: method,
-            url: targetUrl,
-            headers: {
-                ...req.body.headers,
-                host: new URL(targetUrl).host,
-            },
-            params: req.body.params,  // Ensure params are passed correctly
-            timeout: 5000,
-        }
-        // Only include the data property for POST, PUT, and PATCH requests
-        if(method === 'post' || method === 'put' || method === 'patch'){
-            config['data'] = req.body.data;
-        }
-        const response = await axios(config);
-        // Set the CORS headers in returning response
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, PATCH, DELETE');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-        res.status(response.status).send(response.data);
-    } catch (error) {
-        console.error('Proxy error:', error.message);
-        if (error.response) {
-            // Forward the status code and error message from the target server
-            res.status(error.response.status).send(error.response.data);
-        } else if (error.request) {
-            // The request was made but no response was received
-            res.status(504).send('Gateway Timeout');
-        } else {
-            // Something happened in setting up the request
-            res.status(500).send('Error setting up the request');
-        }
+export const ALLOWED_PROXY_HOSTS = new Set(["api.binance.com", "api.binance.us"]);
+
+export function isAllowedProxyUrl(raw) {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && ALLOWED_PROXY_HOSTS.has(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+proxyRoute.post(
+  "/proxy",
+  rateLimit({ windowMs: 60_000, max: 60, name: "market data requests" }),
+  async (req, res) => {
+    const { url, method = "GET", params } = req.body || {};
+    if (!url || !isAllowedProxyUrl(url)) {
+      return res.status(400).json({ error: "This URL is not allowed." });
     }
-});
+    if (String(method).toUpperCase() !== "GET") {
+      return res.status(405).json({ error: "Only GET is allowed." });
+    }
+    try {
+      const response = await axios.get(url, {
+        params: params && typeof params === "object" ? params : undefined,
+        headers: { Accept: "application/json" },
+        timeout: 5000,
+        maxRedirects: 0,
+        maxContentLength: 5 * 1024 * 1024,
+      });
+      res.status(200).json(response.data);
+    } catch (error) {
+      const status = error.response?.status;
+      res.status(status && status < 500 ? status : 502).json({ error: "Upstream request failed." });
+    }
+  }
+);
 
 export default proxyRoute;

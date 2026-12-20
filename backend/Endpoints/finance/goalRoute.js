@@ -1,7 +1,8 @@
 import express from 'express';
 import Goal from '../../Database_Schema/finance/Goal.js';
 import validateRequest from '../../utils/validation/validateRequest.js';
-import { isAuthenticated, isAdmin, isOwnerOrAdmin } from '../../middleware/auth.js';
+import { isAuthenticated, isAdmin, isOwnerOrAdmin, canAccess } from '../../middleware/auth.js';
+import { logger } from "../../src/lib/logger.js";
 
 const goalRoute = express.Router();
 
@@ -10,7 +11,7 @@ goalRoute.route('/goals/:goalId')
   // GET a goal by ID
   .get(isAuthenticated, async (req, res) => {
     const goalId = req.params.goalId;
-    console.log('in /goals/:goalId Route (GET) goal with ID: ' + goalId);
+    logger.debug('in /goals/:goalId Route (GET) goal with ID: ' + goalId);
     try {
       let goal = await Goal.findById(goalId).populate('userId', 'accountData.username identityData.displayName');
       if (!goal) {
@@ -24,7 +25,7 @@ goalRoute.route('/goals/:goalId')
       
       return res.status(200).json(goal);
     } catch (err) {
-      return res.status(501).send(`Unexpected error occurred when looking for goal with ID: ${goalId} in database: ${err}`);
+      return res.status(500).send(`Unexpected error occurred when looking for goal with ID: ${goalId} in database`);
     }
   })
 
@@ -42,9 +43,15 @@ goalRoute.route('/goals/:goalId')
       return res.status(403).send('Forbidden: You can only update your own goals');
     }
 
-    console.log('in /goals/:goalId Route (PUT) goal with ID: ' + goalId);
-
     try {
+      // The goal being edited must already belong to this user (not just the body's userId).
+      const existingGoal = await Goal.findById(goalId).select("userId");
+      if (!existingGoal) {
+        return res.status(404).send(`Cannot find goal with ID: ${goalId}`);
+      }
+      if (!canAccess(req.user, existingGoal.userId)) {
+        return res.status(403).send('Forbidden: You can only update your own goals');
+      }
       const updatedGoal = await Goal.findByIdAndUpdate(
         goalId,
         { userId, title, description, targetAmount, currentAmount, startDate, endDate, isAchieved, category },
@@ -55,17 +62,17 @@ goalRoute.route('/goals/:goalId')
         return res.status(404).send(`Cannot find goal with ID: ${goalId}`);
       }
 
-      console.log("Goal updated: ", updatedGoal);
+      logger.debug("Goal updated: ", updatedGoal);
       return res.status(200).json({ message: 'Goal updated successfully', updatedGoal });
     } catch (error) {
-      return res.status(501).send(`Unexpected error occurred when updating goal with ID: ${goalId} in database: ${error}`);
+      return res.status(500).send(`Unexpected error occurred when updating goal with ID: ${goalId} in database`);
     }
   })
 
   // DELETE a goal by ID
   .delete(isAuthenticated, async (req, res) => {
     const goalId = req.params.goalId;
-    console.log('In /goals/:goalId Route (DELETE) goal with ID: ' + goalId);
+    logger.debug('In /goals/:goalId Route (DELETE) goal with ID: ' + goalId);
 
     try {
       // First find the goal to check ownership
@@ -81,10 +88,10 @@ goalRoute.route('/goals/:goalId')
       
       // Now delete the goal
       await Goal.findByIdAndDelete(goalId);
-      console.log('Goal deleted: ', goal);
+      logger.debug('Goal deleted: ', goal);
       return res.status(204).send('Goal deleted successfully');
     } catch (error) {
-      return res.status(501).send(`Unexpected error occurred when deleting goal with ID: ${goalId} in database: ${error}`);
+      return res.status(500).send(`Unexpected error occurred when deleting goal with ID: ${goalId} in database`);
     }
   });
 
@@ -92,20 +99,20 @@ goalRoute.route('/goals/:goalId')
 goalRoute.route('/goals')
   // GET all goals - Admin only
   .get(isAdmin, async (req, res) => {
-    console.log("in /goals route (GET) all goals");
+    logger.debug("in /goals route (GET) all goals");
     try {
       const goals = await Goal.find().populate('userId', 'accountData.username identityData.displayName');
       return res.status(200).json(goals);
     } catch (error) {
-      return res.status(500).send("Internal server error: " + error);
+      return res.status(500).send("Internal server error: ");
     }
   })
 
   // POST a new goal
   .post(isAuthenticated, validateRequest(Goal.schema), async (req, res) => {
-    console.log('in /goals Route (POST) new goal to database');
+    logger.debug('in /goals Route (POST) new goal to database');
     const { userId, title, description, targetAmount, currentAmount, startDate, endDate, isAchieved, category } = req.body;
-    console.log(req.body);
+    logger.debug(req.body);
 
     if (!userId || !title || targetAmount === undefined || startDate === undefined || endDate === undefined || !category) {
       return res.status(400).send("User ID, title, targetAmount, startDate, endDate, and category are required");
@@ -130,10 +137,10 @@ goalRoute.route('/goals')
 
     try {
       const savedGoal = await goal.save();
-      console.log("Goal saved: ", savedGoal);
+      logger.debug("Goal saved: ", savedGoal);
       return res.status(201).json(savedGoal);
     } catch (error) {
-      return res.status(500).send("Unexpected error occurred when saving goal to database: " + error);
+      return res.status(500).send("Unexpected error occurred when saving goal to database: ");
     }
   });
 // CRUD operations on /goals/u/:userId, all goals for a specific user
@@ -141,7 +148,7 @@ goalRoute.route('/goals/u/:userId')
   // GET all goals for a specific userId
   .get(isOwnerOrAdmin, async (req, res) => {
     const userId = req.params.userId;
-    console.log('in /goals/u/:userId Route (GET) goals with userId:' + userId);
+    logger.debug('in /goals/u/:userId Route (GET) goals with userId:' + userId);
     try {
       let goals = await Goal.find({ userId });
       // if (!goals.length) {
@@ -149,7 +156,7 @@ goalRoute.route('/goals/u/:userId')
       // }
       return res.status(200).json(goals);
     } catch (err) {
-      return res.status(501).send(`Unexpected error occurred when looking for goals with userId: ${userId} in database: ${err}`);
+      return res.status(500).send(`Unexpected error occurred when looking for goals with userId: ${userId} in database`);
     }
   })
 
@@ -159,7 +166,7 @@ goalRoute.route('/goals/u/:userId')
     if (!userId) {
       return res.status(400).send("Missing userId in request parameters");
     }
-    console.log('In /goals/u/:userId Route (DELETE) for goals with userId: ' + userId);
+    logger.debug('In /goals/u/:userId Route (DELETE) for goals with userId: ' + userId);
     try {
       let goals = await Goal.deleteMany({ userId });
       if (!goals.deletedCount) {
@@ -167,7 +174,7 @@ goalRoute.route('/goals/u/:userId')
       }
       return res.status(200).send(`All goals with userId: ${userId} deleted successfully`);
     } catch (err) {
-      return res.status(501).send(`Unexpected error occurred when deleting goals with userId: ${userId} from database: ${err}`);
+      return res.status(500).send(`Unexpected error occurred when deleting goals with userId: ${userId} from database`);
     }
   });
 

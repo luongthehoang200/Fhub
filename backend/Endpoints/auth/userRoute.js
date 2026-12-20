@@ -1,186 +1,148 @@
-import express from 'express';
-import User from '../../Database_Schema/core/User.js';
-import validateRequest from '../../utils/validation/validateRequest.js';
-import { isAuthenticated, isAdmin, isOwnerOrAdmin } from '../../middleware/auth.js';
+import express from "express";
+import { z } from "zod";
+import User from "../../Database_Schema/core/User.js";
+import { isAdmin, isOwnerOrAdmin, isAdminUser } from "../../middleware/auth.js";
+import { validate } from "../../src/middleware/validate.js";
+import { rateLimit } from "../../src/middleware/rateLimit.js";
+import { asyncHandler } from "../../src/lib/asyncHandler.js";
+import AppError from "../../src/lib/AppError.js";
 
 const userRoute = express.Router();
 
-// GET: Retrieve a specific user with given Id
-userRoute.get("/users/:userId", isOwnerOrAdmin, async (req, res) => {
-    const userId = req.params.userId;
-    console.log('in /users/:userId Route (GET) user with ID:' + JSON.stringify(userId));
-    try {
-        //const user = await User.findById(userId);
-        const user = await User.findById(userId);
-        if (!user) {
-            return res.status(404).send(`Cannot find user in db with user ID is: ${userId}`);
-        }
-        return res.status(200).send(user);
-    } catch (err) {
-        return res.status(501).send("Internal error: " + err);
-    }
+// Only these profile fields can be changed by a user. Anything else in the body
+// (accountData.priviledge, fincoin_balance, bankingAccountData...) is dropped.
+const identitySchema = z
+  .object({
+    firstName: z.string().trim().max(60).optional(),
+    lastName: z.string().trim().max(60).optional(),
+    displayName: z.string().trim().max(60).optional(),
+    // Profile pictures are stored as URLs or data URLs; cap the size.
+    profilePicture: z.string().max(2_000_000).optional(),
+  })
+  .strip();
+
+const updateUserSchema = z
+  .object({
+    identityData: identitySchema.optional(),
+    // Changing the password requires the current one (OAuth users have none yet).
+    passwordChange: z
+      .object({
+        currentPassword: z.string().optional(),
+        newPassword: z.string().min(8, "Use at least 8 characters.").max(128),
+      })
+      .optional(),
+  })
+  .strip();
+
+const settingsSchema = z.object({
+  settings: z.object({ darkMode: z.boolean() }),
 });
 
-// Update user settings
-userRoute.put("/users/:userId/settings", isOwnerOrAdmin, async (req, res) => {
-    const userId = req.params.userId;
-    console.log('in /users/:userId/settings Route (PUT) user with ID:', userId);
-    console.log('Request body:', req.body);
-    
-    try {
-        // First verify the user exists
-        const userExists = await User.findById(userId);
-        if (!userExists) {
-            console.log('User not found in database');
-            return res.status(404).send(`Cannot find user with user ID : ${userId} in database`);
-        }
-
-        const filter = { "_id": userId };
-        const update = { $set: { 'settings.darkMode': req.body.settings.darkMode } };
-        
-        console.log('Attempting update with filter:', filter);
-        console.log('Update operation:', update);
-
-        const user = await User.updateOne(filter, update, { new: true });
-        console.log('Update result:', user);
-
-        return res.status(200).send({ 
-            message: `User settings updated successfully`,
-            darkMode: req.body.settings.darkMode
-        });
-    } catch (err) {
-        console.error('Error in settings update:', err);
-        return res.status(501).send("Internal error: " + err);
-    }
+const registerSchema = z.object({
+  accountData: z.object({
+    username: z.string().trim().toLowerCase().email("Invalid email format").max(254),
+    password: z.string().min(8, "Use at least 8 characters.").max(128),
+  }),
+  identityData: identitySchema.optional(),
 });
 
-// PUT: update user with given id
-userRoute.put("/users/:userId", isOwnerOrAdmin, validateRequest(User.schema), async (req, res) => {
-    const userId = req.params.userId;
-    console.log('in /users/:userId Route (PUT) user with ID:' + userId);
-    try {
-        const filter = { "_id": userId };
-        const updatedUser = {};
+// GET: a user's own record (secrets are removed by the model's toJSON).
+userRoute.get(
+  "/users/:userId",
+  isOwnerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(req.params.userId);
+    if (!user) throw new AppError(404, "NOT_FOUND", "User not found.");
+    res.status(200).json(user);
+  })
+);
 
-        if (req.body.accountData) {
-            for (const key in req.body.accountData) {
-                updatedUser[`accountData.${key}`] = req.body.accountData[key];
-            }
-        }
+userRoute.put(
+  "/users/:userId/settings",
+  isOwnerOrAdmin,
+  validate(settingsSchema),
+  asyncHandler(async (req, res) => {
+    const result = await User.updateOne(
+      { _id: req.params.userId },
+      { $set: { "settings.darkMode": req.body.settings.darkMode } }
+    );
+    if (!result.matchedCount) throw new AppError(404, "NOT_FOUND", "User not found.");
+    res.status(200).json({ message: "User settings updated successfully", darkMode: req.body.settings.darkMode });
+  })
+);
 
-        if (req.body.identityData) {
-            for (const key in req.body.identityData) {
-                updatedUser[`identityData.${key}`] = req.body.identityData[key];
-            }
-        }
+userRoute.put(
+  "/users/:userId",
+  isOwnerOrAdmin,
+  validate(updateUserSchema),
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(req.params.userId);
+    if (!user) throw new AppError(404, "NOT_FOUND", "User not found.");
 
-        if (req.body.bank_accounts) {
-            console.log('Adding bank account:', req.body.bank_accounts);
-            const user = await User.findById(userId);
-            const hashedBankAccount = Buffer.from(req.body.bank_accounts).toString('base64');
-            if (user.bank_accounts){
-                const userBanksAccounts = user.bank_accounts;
-                updatedUser.bank_accounts = userBanksAccounts.concat(hashedBankAccount);
-            }
-            else {
-                updatedUser.bank_accounts = [hashedBankAccount];
-            }
-        }
-
-        const user = await User.updateOne(filter, updatedUser, {
-            new: true
-        });
-
-        if (!user.modifiedCount) {
-            return res.status(404).send(`Cannot find user with user ID : ${userId} in database`);
-        }
-
-        return res.status(200).send({ message: `User updated successfully`, updatedUser: user });
-    } catch (err) {
-        return res.status(501).send("Internal error: " + err);
-    }
-});
-
-// DELETE: delete a user with given id
-userRoute.delete("/users/:userId", isOwnerOrAdmin, async (req, res) => {
-    const userId = req.params.userId;
-    console.log('In /users/:userid Route (DELETE) for thread with ID: ' + userId);
-    try {
-        const user = await User.findOneAndDelete({ _id: userId });
-        if (!user) {
-            return res.status(404).send(`Cannot find user in db with user ID is: ${userId}`);
-        }
-        return res.status(200).send('User deleted successfully');
-    } catch (err) {
-        return res.status(500).send("Internal sever error: " + err);
-    }
-});
-
-// GET: get all users from database - Admin only
-userRoute.get("/users", isAdmin, async (req, res) => {
-    console.log("in /users route (GET) all users");
-    try {
-        const users = await User.find();
-        return res.status(200).json(users);
-    } catch (err) {
-        return res.status(501).send('Internal sever error: ' + err);
-    }
-});
-
-// POST: save a new user into database
-userRoute.post("/users", validateRequest(User.schema), async (req, res) => {
-    console.log("Received registration request:", req.body);
-    
-    // Validate required fields
-    if (!req.body.accountData?.username) {
-        return res.status(400).send("Username is required");
-    }
-    if (!req.body.accountData?.password) {
-        return res.status(400).send("Password is required");
-    }
-    if (!req.body.accountData?.username.includes('@')) {
-        return res.status(400).send("Invalid email format");
+    if (req.body.identityData) {
+      for (const [key, value] of Object.entries(req.body.identityData)) {
+        if (value !== undefined) user.set(`identityData.${key}`, value);
+      }
     }
 
-    try {
-        console.log("Processing new user registration");
-        
-        // Check if user already exists by email
-        const existingUser = await User.findOne({ email: req.body.accountData.username });
-        if (existingUser) {
-            return res.status(400).send("Email already registered");
-        }
-
-        // Prepare user data
-        const newUserData = {
-            email: req.body.accountData.username, // Store email in top-level field
-            accountData: {
-                username: req.body.accountData.username,
-                password: req.body.accountData.password,
-                priviledge: "user"
-            }
-        };
-
-        // Add identity data if provided
-        if (req.body.identityData) {
-            newUserData.identityData = req.body.identityData;
-        }
-
-        // Create and save new user
-        const newUser = await new User(newUserData).save();
-        
-        // Remove sensitive data before sending response
-        const userResponse = newUser.toObject();
-        delete userResponse.accountData.password;
-        
-        return res.status(200).json(userResponse);
-    } catch (err) {
-        console.error("Registration error:", err);
-        if (err.code === 11000) {
-            return res.status(400).send("Email already registered");
-        }
-        return res.status(500).send("An error occurred during registration");
+    if (req.body.passwordChange) {
+      const { currentPassword, newPassword } = req.body.passwordChange;
+      const actingOnSelf = String(req.user._id) === String(user._id);
+      // Admins resetting someone else's password skip the check; users must prove the old one.
+      if (actingOnSelf && user.accountData.password) {
+        const ok = currentPassword && (await user.comparePassword(currentPassword));
+        if (!ok) throw new AppError(400, "WRONG_PASSWORD", "Your current password is incorrect.");
+      } else if (!actingOnSelf && !isAdminUser(req.user)) {
+        throw new AppError(403, "FORBIDDEN", "You can only change your own password.");
+      }
+      user.accountData.password = newPassword; // hashed by the pre-save hook
     }
-});
+
+    await user.save();
+    res.status(200).json({ message: "User updated successfully", user });
+  })
+);
+
+userRoute.delete(
+  "/users/:userId",
+  isOwnerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const user = await User.findOneAndDelete({ _id: req.params.userId });
+    if (!user) throw new AppError(404, "NOT_FOUND", "User not found.");
+    if (String(req.user._id) === String(user._id)) {
+      await new Promise((resolve) => req.logout(() => resolve()));
+    }
+    res.status(200).json({ message: "User deleted successfully" });
+  })
+);
+
+userRoute.get(
+  "/users",
+  isAdmin,
+  asyncHandler(async (req, res) => {
+    const users = await User.find().limit(500);
+    res.status(200).json(users);
+  })
+);
+
+// POST: register a new local account. Privilege is always "user".
+userRoute.post(
+  "/users",
+  rateLimit({ windowMs: 15 * 60_000, max: 10, name: "sign-up attempts" }),
+  validate(registerSchema),
+  asyncHandler(async (req, res) => {
+    const email = req.body.accountData.username;
+    const existing = await User.findOne({ $or: [{ email }, { "accountData.username": email }] });
+    if (existing) throw new AppError(400, "EMAIL_TAKEN", "Email already registered");
+
+    const newUser = await new User({
+      email,
+      accountData: { username: email, password: req.body.accountData.password, priviledge: "user" },
+      identityData: req.body.identityData || {},
+    }).save();
+
+    res.status(200).json(newUser);
+  })
+);
 
 export default userRoute;

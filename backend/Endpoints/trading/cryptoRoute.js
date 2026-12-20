@@ -3,10 +3,12 @@ import CryptoCurrency from '../../Database_Schema/trading/Crypto.js';
 import moment from 'moment';
 import validateRequest from '../../utils/validation/validateRequest.js';
 
+import { isAdmin } from '../../middleware/auth.js';
+import { logger } from "../../src/lib/logger.js";
 const cryptoRoute = express.Router();
 
 cryptoRoute.post("/queryRoute", validateRequest(CryptoCurrency.schema), async (req, res) => {
-    console.log("From cryptoRoute.js: ", req.body["symbol"], req.body["startDate"], req.body["endDate"]);
+    logger.debug("From cryptoRoute.js: ", req.body["symbol"], req.body["startDate"], req.body["endDate"]);
     const symbol = req.body["symbol"];
     try {
         const cryptoData = await CryptoCurrency.find().where({
@@ -17,23 +19,23 @@ cryptoRoute.post("/queryRoute", validateRequest(CryptoCurrency.schema), async (r
             }
         }).sort({ "date": -1 });
         if (cryptoData.length > 0) {
-            console.log(`Stock data for ${symbol}:`, cryptoData);
+            logger.debug(`Stock data for ${symbol}:`, cryptoData);
             return res.status(200).json(cryptoData);
         } else {
-            console.log(`No Crypto data found for ${symbol}`);
+            logger.debug(`No Crypto data found for ${symbol}`);
             return res.status(404).send(`No Crypto data found for ${symbol}`);
         }
     } catch (err) {
-        return res.status(501).send('Internal server error: ' + err);
+        return res.status(500).send('Internal server error: ');
     }
 });
 
-cryptoRoute.post("/updateCryptoDB", validateRequest(CryptoCurrency.schema), async (req, res) => {
+cryptoRoute.post("/updateCryptoDB", isAdmin, validateRequest(CryptoCurrency.schema), async (req, res) => {
     try {
         await getCryptoPrice(req.body);
         return res.status(200).send("Success saving all Crypto Prices");
     } catch (error) {
-        return res.status(501).send('Internal server error: ' + error);
+        return res.status(500).send('Internal server error: ');
     }
 });
 
@@ -42,7 +44,7 @@ cryptoRoute.get("/latestCrypto", async (req, res) => {
     try {
         const latestEntry = await CryptoCurrency.findOne().sort({ date: -1 }).exec();
         if (latestEntry) {
-            console.log(latestEntry.date);
+            logger.debug(latestEntry.date);
             return res.status(200).json(latestEntry.date);
         } else {
             return res.status(404).send('No latest entry found');
@@ -54,7 +56,7 @@ cryptoRoute.get("/latestCrypto", async (req, res) => {
 
 async function getCryptoPrice(listOfCryptos) {
     try {
-        console.log('Crypto responses:', listOfCryptos);
+        logger.debug('Crypto responses:', listOfCryptos);
         const firstOfFebruary = moment("2024-02-01", "YYYY-MM-DD").toDate();
         for (const response of listOfCryptos) {
             if (!response) continue;
@@ -62,22 +64,22 @@ async function getCryptoPrice(listOfCryptos) {
             const latestDateInDB = await getLatestDate(metaData["2. Digital Currency Code"]);
             const listOfPrice = response['Time Series (Digital Currency Daily)'];
             if (!metaData || !listOfPrice) {
-                console.log('Missing metadata or time series data:', response);
+                logger.debug('Missing metadata or time series data:', response);
                 continue;
             }
-            console.log(`Latest Date for ${metaData["2. Digital Currency Code"]}: `, latestDateInDB);
-            console.log("First of February: ", firstOfFebruary);
+            logger.debug(`Latest Date for ${metaData["2. Digital Currency Code"]}: `, latestDateInDB);
+            logger.debug("First of February: ", firstOfFebruary);
             for (const [date, data] of Object.entries(listOfPrice)) {
                 const recordDate = moment(date, "YYYY-MM-DD").toDate();
                 if ((!latestDateInDB || new Date(recordDate) > new Date(latestDateInDB)) && (new Date(recordDate) > new Date(firstOfFebruary))) {
-                    console.log(`Saving data for ${metaData["2. Digital Currency Code"]} for date ${recordDate}`);
+                    logger.debug(`Saving data for ${metaData["2. Digital Currency Code"]} for date ${recordDate}`);
                     await saveNewCrypto(metaData, data, recordDate);
                 }
             }
-            console.log("Saving Crypto complete!");
+            logger.debug("Saving Crypto complete!");
         }
     } catch (error) {
-        console.log('Error in getCryptoPrice:', error);
+        logger.debug('Error in getCryptoPrice:', error);
     }
 }
 
@@ -103,9 +105,9 @@ async function saveNewCrypto(metaData, data, recordDate) {
     });
     try {
         const savedCrypto = await newCrypto.save();
-        console.log("Crypto saved successfully", metaData["2. Digital Currency Code"], "for date", recordDate);
+        logger.debug("Crypto saved successfully", metaData["2. Digital Currency Code"], "for date", recordDate);
     } catch (error) {
-        console.log("Error saving new Crypto", error);
+        logger.debug("Error saving new Crypto", error);
     }
 }
 

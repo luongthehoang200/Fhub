@@ -39,7 +39,18 @@ const FinCoinTransactionSchema = new mongoose.Schema({
     type: String,
     required: false,
   },
+  // Makes a reward claimable once: e.g. "daily_login:2026-12-19".
+  // Unique per user (sparse so spends and older rows without a key are fine).
+  idempotency_key: {
+    type: String,
+    required: false,
+  },
 });
+
+FinCoinTransactionSchema.index(
+  { user_id: 1, idempotency_key: 1 },
+  { unique: true, partialFilterExpression: { idempotency_key: { $type: "string" } } }
+);
 
 const FinCoinTransaction = mongoose.model(
   "FinCoinTransaction",

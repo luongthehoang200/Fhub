@@ -6,64 +6,66 @@ import vietStockImportExport from '../../Database_Schema/market-data/vietStockIm
 import vietStockFDI from '../../Database_Schema/market-data/vietStockFDI.js';
 import { fixRequestBody } from 'http-proxy-middleware';
 
+import { isAdmin } from '../../middleware/auth.js';
+import { logger } from "../../src/lib/logger.js";
 const vietStockRoute = express.Router();
 
 vietStockRoute.get("/Overview", async(req, res) => {
     try {
         const result = await vietStockOverview.find({});
-        console.log(result);
+        logger.debug(result);
         res.json(result);
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
 vietStockRoute.get("/CPI", async(req, res) => {
     try {
         const result = await vietStockCPI.find({});
-        console.log(result);
+        logger.debug(result);
         res.json(result);
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
 vietStockRoute.get("/ImportExport", async(req, res) => {
     try {
         const result = await vietStockImportExport.find({});
-        console.log(result);
+        logger.debug(result);
         res.json(result);
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
 vietStockRoute.get("/FDI", async(req, res) => {
     try {
         const result = await vietStockFDI.find({});
-        console.log(result);
+        logger.debug(result);
         res.json(result);
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
 vietStockRoute.get("/GDP", async(req, res) => {
     try {
         const result = await vietStockGDP.find({});
-        console.log(result);
+        logger.debug(result);
         res.json(result);
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
-vietStockRoute.delete("/:id", async (req, res) => {
+vietStockRoute.delete("/:id", isAdmin, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -75,7 +77,7 @@ vietStockRoute.delete("/:id", async (req, res) => {
 
         res.status(200).json({ message: "Item deleted successfully", deletedItem });
     } catch (error) {
-        res.status(500).json({ message: "Error deleting item", error });
+        res.status(500).json({ message: "Error deleting item" });
     }
 });
 
@@ -96,7 +98,7 @@ vietStockRoute.post("/GDP/filter/quarter", async(req, res) => {
             year: { $gte: startYear, $lte: endYear }
         });
 
-        console.log(allData);
+        logger.debug(allData);
 
         allData.sort((a, b) => {
             if (a.year === b.year) {
@@ -138,7 +140,7 @@ vietStockRoute.post("/GDP/filter/quarter", async(req, res) => {
         res.status(200).json({ data: allData });
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
@@ -161,7 +163,7 @@ vietStockRoute.post("/GDP/filter/year", async(req, res) => {
         res.status(200).json({ data: allData });
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
@@ -204,7 +206,7 @@ vietStockRoute.post("/CPI/filter/month", async(req, res) => {
         res.status(200).json({data: allData});          
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 }); 
 
@@ -230,7 +232,7 @@ vietStockRoute.post("/CPI/filter/year", async(req, res) => {
         res.status(200).json({data: allData});
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 }); 
 
@@ -273,7 +275,7 @@ vietStockRoute.post("/ImportExport/filter/month", async(req, res) => {
         res.status(200).json({data: allData});          
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 }); 
 
@@ -299,14 +301,14 @@ vietStockRoute.post("/ImportExport/filter/year", async(req, res) => {
         res.status(200).json({data: allData});
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 }); 
 
 vietStockRoute.post("/FDI/:type", async(req, res) => {
     try {
         const { type } = req.params;
-        console.log(type);
+        logger.debug(type);
         const { fromMonth, fromYear, toMonth, toYear } = req.body;
 
         const fType = (type === 'month') ? 'tháng' : 'năm';
@@ -335,7 +337,7 @@ vietStockRoute.post("/FDI/:type", async(req, res) => {
         res.json(result);
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 
@@ -345,7 +347,7 @@ vietStockRoute.get("/FDI", async(req, res) => {
         res.json(result);
     }
     catch (error) {
-        res.status(500).json({message: 'Error fetching data', error});
+        res.status(500).json({ message: 'Error fetching data' });
     }
 });
 

@@ -1,5 +1,6 @@
 import express from 'express';
 import axios from 'axios';
+import { logger } from "../../src/lib/logger.js";
 
 const aiWorkflowRoute = express.Router();
 
@@ -50,7 +51,7 @@ aiWorkflowRoute.post('/data-processing/start', async (req, res) => {
       data: processingResult
     });
   } catch (error) {
-    console.error('Data processing error:', error);
+    logger.error('Data processing error:', error);
     res.status(500).json({ error: 'Failed to start data processing workflow' });
   }
 });
@@ -64,7 +65,7 @@ aiWorkflowRoute.get('/analytics/real-time', async (req, res) => {
     
     res.json({ success: true, data: analytics });
   } catch (error) {
-    console.error('Real-time analytics error:', error);
+    logger.error('Real-time analytics error:', error);
     res.status(500).json({ error: 'Failed to fetch real-time analytics' });
   }
 });
@@ -78,7 +79,7 @@ aiWorkflowRoute.post('/models/train', async (req, res) => {
     
     res.json({ success: true, data: trainingResult });
   } catch (error) {
-    console.error('Model training error:', error);
+    logger.error('Model training error:', error);
     res.status(500).json({ error: 'Failed to train predictive model' });
   }
 });
@@ -92,7 +93,7 @@ aiWorkflowRoute.post('/models/predict', async (req, res) => {
     
     res.json({ success: true, data: prediction });
   } catch (error) {
-    console.error('Model inference error:', error);
+    logger.error('Model inference error:', error);
     res.status(500).json({ error: 'Failed to run model inference' });
   }
 });
@@ -106,7 +107,7 @@ aiWorkflowRoute.post('/feature-engineering', async (req, res) => {
     
     res.json({ success: true, data: features });
   } catch (error) {
-    console.error('Feature engineering error:', error);
+    logger.error('Feature engineering error:', error);
     res.status(500).json({ error: 'Failed to generate features' });
   }
 });
@@ -120,7 +121,7 @@ aiWorkflowRoute.post('/anomaly-detection', async (req, res) => {
     
     res.json({ success: true, data: anomalies });
   } catch (error) {
-    console.error('Anomaly detection error:', error);
+    logger.error('Anomaly detection error:', error);
     res.status(500).json({ error: 'Failed to detect anomalies' });
   }
 });
@@ -139,7 +140,7 @@ aiWorkflowRoute.post('/portfolio/optimize', async (req, res) => {
     
     res.json({ success: true, data: optimization });
   } catch (error) {
-    console.error('Portfolio optimization error:', error);
+    logger.error('Portfolio optimization error:', error);
     res.status(500).json({ error: 'Failed to optimize portfolio' });
   }
 });
@@ -153,7 +154,7 @@ aiWorkflowRoute.post('/sentiment/analyze', async (req, res) => {
     
     res.json({ success: true, data: sentiment });
   } catch (error) {
-    console.error('Sentiment analysis error:', error);
+    logger.error('Sentiment analysis error:', error);
     res.status(500).json({ error: 'Failed to analyze sentiment' });
   }
 });
@@ -173,7 +174,7 @@ aiWorkflowRoute.post('/reports/generate', async (req, res) => {
     
     res.json({ success: true, data: report });
   } catch (error) {
-    console.error('Report generation error:', error);
+    logger.error('Report generation error:', error);
     res.status(500).json({ error: 'Failed to generate report' });
   }
 });
@@ -187,7 +188,7 @@ aiWorkflowRoute.get('/models/performance', async (req, res) => {
     
     res.json({ success: true, data: performance });
   } catch (error) {
-    console.error('Model performance error:', error);
+    logger.error('Model performance error:', error);
     res.status(500).json({ error: 'Failed to fetch model performance' });
   }
 });
@@ -201,7 +202,7 @@ aiWorkflowRoute.get('/workflows/status', async (req, res) => {
     
     res.json({ success: true, data: status });
   } catch (error) {
-    console.error('Workflow status error:', error);
+    logger.error('Workflow status error:', error);
     res.status(500).json({ error: 'Failed to fetch workflow status' });
   }
 });
