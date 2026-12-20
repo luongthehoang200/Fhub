@@ -1,192 +1,157 @@
 # Fhub
 
-Fhub is a full-stack financial intelligence platform with AI-assisted market research, portfolio management, trading simulations, Vietnamese market data, financial calculators, and community features.
+[![test](https://github.com/luongthehoang200/Fhub/actions/workflows/test.yml/badge.svg)](https://github.com/luongthehoang200/Fhub/actions/workflows/test.yml)
 
-The project uses a Vue 3 frontend and an Express/Netlify Functions backend backed by MongoDB, Passport authentication, Socket.IO, and multiple market, AI, and banking integrations.
+Fhub is a financial research platform built around **agentic AI**. A LangGraph
+research agent plans a question, runs sub-researchers in parallel, computes risk
+statistics in code, and fact-checks its own report before you see it. A portfolio
+agent proposes paper trades and **waits for your approval** before anything runs.
+All tools the agents use are published as an **MCP server**, so Claude Desktop,
+Cursor or any MCP client can use the same market data, backtests and filings search.
 
-## Features
+Vue 3 · Node.js/Express · LangGraph · Model Context Protocol · MongoDB · Vitest
 
-- **AI financial chat** — Multi-provider chat, deep research, P/E analysis, stock-focused workflows, and market tools.
-- **Market dashboard** — Stocks, cryptocurrencies, news, real estate data, charts, and Vietnamese market information.
-- **Portfolio and goals** — Track holdings, transactions, financial goals, and portfolio performance.
-- **Trading simulators** — Paper trading, stock simulator, crypto tools, and quant/multiplier simulations.
-- **Investor research** — Super-investor profiles, fund letters, filings, and institutional data.
-- **Financial planning** — Investment, mortgage, and other financial calculators.
-- **Community** — Threads, chat history, articles, notifications, and user profiles.
-- **Bank integration** — Optional Plaid account and transaction integration.
-- **Data automation** — Scheduled jobs and scrapers for market and macroeconomic data.
+## What it does
 
-## Technology Stack
-
-| Area | Technology |
+| Feature | How it works |
 | --- | --- |
-| Frontend | Vue 3, Vue Router, Vuex, Bootstrap, Chart.js, ApexCharts, CanvasJS |
-| Backend | Node.js, Express, Serverless HTTP |
-| Database | MongoDB, Mongoose |
-| Authentication | Passport (Local and Google OAuth), Express sessions |
-| Real-time | Socket.IO |
-| AI and search | OpenAI, Gemini, Groq, DeepSeek, LangChain, Serper/Brave |
-| Deployment | Netlify Functions, Netlify CLI |
-| Testing | Vitest, jsdom |
+| **Research agent** | LangGraph graph: router → planner → parallel researchers (`Send`) → deterministic quant node → writer → grounding verifier. Ungrounded drafts are sent back with the exact unsupported figures. Progress streams to the UI over SSE. |
+| **Portfolio agent (human in the loop)** | Loads your paper portfolio and goals, computes risk, proposes orders. Risk limits are checked in code, then the graph pauses with `interrupt()` until you approve, edit or reject. Every proposal, decision and fill is audit-logged. |
+| **MCP server** | 13 tools (quotes, history, fundamentals, news, backtests, risk, SEC filings, portfolio, goals, transactions, paper orders) over Streamable HTTP at `/mcp` and over stdio. Personal access tokens with `read` / `trade` scopes. |
+| **Market data gateway** | Finnhub → Polygon → Alpha Vantage (stocks) and Binance → CoinGecko (crypto) with a circuit breaker, cache, MongoDB bar store and provenance (`source`, `fetchedAt`) on every result. |
+| **Quant engine** | BigNumber backtester (buy-and-hold, DCA, SMA crossover, take-profit / stop-loss) and risk metrics (drawdown periods, VaR/CVaR, Sharpe, Sortino, correlation). The LLM never does arithmetic. |
+| **SEC filings retrieval** | EDGAR client, section-aware chunking, BM25 plus optional embeddings fused with reciprocal rank fusion. |
+| **Paper trading** | Orders fill at the server's price (never the client's), with position and order-size limits. |
+| Also | AI chat, Vietnamese market data, simulators, calculators, goals, FinCoin rewards, community threads, Plaid bank linking. |
 
-## Project Structure
+## Architecture
 
-```text
-.
-├── frontend/src
-│   ├── components/       # Reusable Vue components
-│   ├── views/            # Application pages
-│   ├── router/           # Vue Router configuration
-│   ├── store/            # Vuex state modules
-│   ├── services/         # API and external-service clients
-│   └── utils/            # Shared frontend utilities
-├── backend
-│   ├── Endpoints/        # Express route groups
-│   ├── Database_Schema/  # Mongoose models
-│   ├── Passport/         # Authentication configuration
-│   ├── functions/        # Netlify functions, scrapers, cron jobs
-│   ├── middleware/       # Backend middleware
-│   └── utils/            # Shared backend utilities
-├── netlify.toml          # Netlify build and function configuration
-└── package.json          # Root scripts and dependencies
+```mermaid
+flowchart LR
+  UI[Vue app] -- SSE --> AG[Agent API]
+  UI -- REST --> API[Express API]
+  CD[Claude Desktop / Cursor] -- MCP --> MCP[MCP server]
+  AG --> RG[Research graph]
+  AG --> PG[Portfolio graph]
+  RG -- in-process MCP client --> MCP
+  PG -- in-process MCP client --> MCP
+  PG -- after approval --> PT[Paper trading + guardrails]
+  MCP --> GW[Market data gateway]
+  MCP --> Q[Quant engine]
+  MCP --> F[SEC filings retrieval]
+  GW --> V[(Finnhub / Polygon / Alpha Vantage / Binance / CoinGecko)]
+  RG & PG -- checkpoints --> DB[(MongoDB)]
+  API --> DB
 ```
 
-## Prerequisites
+The agents load their tools **through an MCP client**, so the in-app agents and
+external MCP clients use one tool layer with the same per-user authorization.
+More detail, including the main design decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-- Node.js 20 or later
-- npm (the repository also declares Yarn 1.22.22)
-- MongoDB instance (MongoDB Atlas or local MongoDB)
-- API keys for the integrations you intend to use
-
-## Installation
-
-From the project root:
+## Quick start
 
 ```bash
-npm install
+git clone https://github.com/luongthehoang200/Fhub.git && cd Fhub
+npm install --legacy-peer-deps        # also installs the frontend
+cp .env.example .env                  # set MONGO_URI, SESSION_SECRET and at least one LLM key
+npm run dev:api                       # API + agents + MCP on http://localhost:8889
+npm run client                        # Vue app on http://localhost:8080
 ```
 
-The root `postinstall` script installs the frontend dependencies.
+Set `VUE_APP_DEPLOY_URL=http://localhost:8889` in `frontend/.env` so the app talks
+to the local API.
 
-For a Yarn-based setup:
+## Use Fhub from Claude Desktop (MCP)
+
+Create a token on the **AI Agents → MCP access** page, then either connect over HTTP:
+
+```json
+{
+  "mcpServers": {
+    "fhub": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://<your-api-host>/mcp", "--header", "Authorization: Bearer fhub_pat_..."]
+    }
+  }
+}
+```
+
+or run it locally over stdio (`npm run mcp`):
+
+```json
+{
+  "mcpServers": {
+    "fhub": {
+      "command": "node",
+      "args": ["/path/to/Fhub/backend/src/mcp/stdio.js"],
+      "env": { "MONGO_URI": "...", "FHUB_MCP_TOKEN": "fhub_pat_...", "FINNHUB_API_KEY": "..." }
+    }
+  }
+}
+```
+
+Without a token only the public market-data tools are available.
+
+## Testing and evals
 
 ```bash
-corepack enable
-yarn install
-yarn client:dev
+npm test                     # 89 backend tests: MongoDB in memory, scripted LLM, no API keys
+cd frontend && npx vitest run
+npm run evals                # research-agent evals against a real model (needs an LLM key)
 ```
 
-## Environment Variables
+The backend suite covers authentication and ownership rules, FinCoin rewards,
+the vendor relay, Plaid token handling, paper trading, the market gateway, the quant
+engine, grounding, filings retrieval, the MCP server (in memory and over HTTP with
+tokens), both agent graphs and the agent API.
 
-Create a `.env` file in the project root. Values marked as required are needed for the corresponding core feature.
+`npm run evals` runs the research agent on [a fixed dataset](backend/evals/dataset.json)
+with fixed market data and scores tool choice, required and forbidden content
+(including a prompt-injection probe in the news), grounding, latency and tokens.
+It writes `backend/evals/results/latest.md`. CI runs the tests on every push. The
+evals workflow is manual because it costs tokens.
 
-| Variable | Purpose |
-| --- | --- |
-| `MONGO_URI` | MongoDB connection string |
-| `SESSION_SECRET` | Express session signing secret |
-| `GOOGLE_CLIENT_ID` | Google OAuth client ID |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
-| `GOOGLE_REDIRECT_URI` | Optional Google OAuth callback URL |
-| `VUE_APP_DEPLOY_URL` | Backend/API base URL used by the frontend |
-| `VUE_APP_GEMINI_API_KEY` / `GEMINI_API_KEY` | Gemini AI access |
-| `VUE_APP_OPENAI_API_KEY` | OpenAI access |
-| `GROQ_API_KEY` | Groq AI access |
-| `VUE_APP_DEEPSEEK_API_KEY` | DeepSeek AI access |
-| `VUE_APP_SERPER_API_KEY` / `VUE_APP_BRAVE_SEARCH_API_KEY` | Web search providers |
-| `VUE_APP_NEWS_API_KEY` | News API access |
-| `ALPHA_VANTAGE_API_KEY` / `VUE_APP_ALPHA_VANTAGE_KEY` | Alpha Vantage market data |
-| `VUE_APP_STOCK_KEY` / `VUE_APP_STOCK_API_KEY` / `VUE_APP_STOCK_API_KEY_FINNHUB` | Stock market providers |
-| `VUE_APP_STOCK_API_KEY_POLYGON` | Polygon market data |
-| `VUE_APP_COINRANKING_KEY` | Coinranking cryptocurrency data |
-| `VUE_APP_BINANCE_API_KEY` | Binance integration |
-| `VUE_APP_REAL_ESTATE_KEY` | Real-estate market data |
-| `VUE_APP_GOOGLE_MAPS_API_KEY` | Google Maps frontend integration |
-| `PLAID_CLIENT_ID` / `PLAID_SECRET` | Plaid banking integration |
-| `PLAID_ENV` | Plaid environment, defaults to `sandbox` |
-| `QDRANT_CLOUD_URL` / `QDRANT_APIKEY` | Optional vector database integration |
-| `RAG_API_BASE_URL` | Optional RAG service endpoint |
+## Environment variables
 
-Keep API keys and database credentials out of source control. The repository ignores `.env*` files.
-
-## Running Locally
-
-### Full Netlify development environment
-
-```bash
-npm run dev
-```
-
-This runs the Vue CLI frontend and Netlify Functions through Netlify Dev, generally on port `8888`.
-
-### Frontend only
-
-```bash
-npm run client:dev
-```
-
-The Vue development server normally runs on port `8080`.
-
-### Backend server
-
-```bash
-npm start
-```
-
-`npm start` uses Nodemon and starts `backend/functions/server.mjs`. The backend listens on port `8889` unless `PORT` is set.
-
-## Available Scripts
-
-| Script | Description |
-| --- | --- |
-| `npm run dev` | Run the complete app through Netlify Dev |
-| `npm run client` | Start the Vue frontend |
-| `npm run client:dev` | Start the frontend without Vue ESLint plugin |
-| `npm start` | Start the backend with Nodemon |
-| `npm run netlify:build` | Build the Vue frontend for Netlify |
-| `npm run optimize` | Run the bundle optimization script |
-| `npm run clean` | Clear caches and run optimization |
-| `npm run analyze-bundle` | Inspect the frontend Webpack bundle |
-| `npm run seeding` | Run the stock seeding utility |
-| `npm run install:python-deps` | Install Python dependencies |
-
-Frontend tests can be run with:
-
-```bash
-cd frontend
-npm test
-```
+See [.env.example](.env.example). The server refuses to start in production
+without `MONGO_URI` and a `SESSION_SECRET` of 32+ characters. Also set
+`FRONTEND_URL` and `CLIENT_ORIGINS` to your domains. All AI and
+market-data keys live on the server. The frontend bundle contains none, apart
+from the Google Maps browser key, which must be restricted by HTTP referrer.
 
 ## Deployment
 
-The repository is configured for Netlify:
+- **Frontend:** Netlify (`frontend/dist`).
+- **API:** the long-running server (`npm start`) on Render, Fly.io or Railway. Agent
+  runs stream for up to a minute over SSE, which serverless functions buffer or cut
+  off. The Netlify function (`backend/functions/server.mjs`) still serves the
+  regular REST API.
 
-- Frontend publish directory: `frontend/dist`
-- Serverless functions directory: `backend/functions`
-- Node.js version: `20`
-- Build command: `npm install && npm run netlify:build`
-
-Deploy the repository through Netlify or the Netlify CLI, and configure the required environment variables in the Netlify dashboard.
-
-## API Overview
-
-The backend exposes grouped routes for authentication, users, notifications, chats, stocks, portfolios, transactions, goals, crypto, Plaid, news, articles, super investors, Vietnamese market data, P/E analysis, and AI workflows.
-
-In Netlify deployments, routes are available under:
+## Project structure
 
 ```text
-/.netlify/functions/server
+backend/
+  src/
+    app.js, server.js        one Express app for the server and the Netlify function
+    agents/                  LangGraph research + portfolio graphs, SSE API, checkpointing
+    mcp/                     MCP tool registry, server, HTTP + stdio transports, tokens
+    modules/market/          data gateway, providers, circuit breaker, bar store, key relay
+    modules/llm/             provider-agnostic chat models, token budget, /api/llm
+    modules/filings/         SEC EDGAR client and hybrid retrieval
+    modules/paper/           paper trading, guardrails, audit log
+    quant/                   backtester and risk metrics
+    middleware/, lib/, config/
+  Endpoints/                 REST routes (auth, users, chat, goals, market, ...)
+  Database_Schema/           Mongoose models
+  tests/                     Vitest + supertest + mongodb-memory-server
+  evals/                     agent eval harness, dataset and fixtures
+frontend/src/
+  views/Agents/AgentsPage.vue  research timeline, approval card, MCP tokens
+  services/serverAI.js         all AI calls via the backend
+  services/vendorApi.js        all vendor market data via the backend relay
+docs/                        architecture notes and roadmap
 ```
-
-For local Express development, route prefixes are available directly at `/` unless a route defines its own namespace.
-
-## Contributing
-
-1. Create a feature branch.
-2. Keep frontend and backend changes focused and consistent.
-3. Do not commit `.env` files or credentials.
-4. Add or update tests for meaningful behavior changes.
-5. Run frontend tests and verify the production build before submitting.
 
 ## License
 
-MIT. See `package.json` for license metadata.
+MIT

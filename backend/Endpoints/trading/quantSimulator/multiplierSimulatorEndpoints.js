@@ -1,4 +1,5 @@
 import express from 'express';
+import { logger } from "../../../src/lib/logger.js";
 
 // Create a router
 const multiplierSimulatorRoute = express.Router();
@@ -17,7 +18,7 @@ const performanceMetrics = {
 const getSocketIo = (req) => {
   const io = req.app.get('simulatorIo');
   if (!io) {
-    console.warn('Socket.io instance not found in app context');
+    logger.warn('Socket.io instance not found in app context');
   }
   return io;
 };
@@ -29,7 +30,7 @@ const emitToSimulation = (req, sessionId, event, data) => {
     // Emit to the specific simulation room
     const roomId = `simulation:${sessionId.split(':')[1]}`;
     io.to(roomId).emit(event, data);
-    console.log(`Emitted ${event} event to ${roomId}`);
+    logger.debug(`Emitted ${event} event to ${roomId}`);
   }
 };
 
@@ -192,7 +193,7 @@ class TradingSimulator {
     // Calculate time drift between client and server
     const timeDrift = this.current_time - clientDisplayedTime;
     
-    console.log(`Sync status: Client at ${clientDisplayedTime.toFixed(1)} min, Server at ${this.current_time.toFixed(1)} min, Drift: ${timeDrift.toFixed(1)} min, Latency: ${latency}ms`);
+    logger.debug(`Sync status: Client at ${clientDisplayedTime.toFixed(1)} min, Server at ${this.current_time.toFixed(1)} min, Drift: ${timeDrift.toFixed(1)} min, Latency: ${latency}ms`);
     
     // Record in performance metrics
     if (!performanceMetrics.clientSync[this.sessionId]) {
@@ -221,7 +222,7 @@ class TradingSimulator {
     
     // If client is significantly behind, help it catch up
     if (timeDrift > 1.0) {
-      console.log(`Client significantly behind (${timeDrift.toFixed(1)} min). Sending catch-up data.`);
+      logger.debug(`Client significantly behind (${timeDrift.toFixed(1)} min). Sending catch-up data.`);
       
       // Return data needed for client to catch up
       return {
@@ -264,7 +265,7 @@ class TradingSimulator {
   
   display_initial_data() {
     // Show the collected data from the previous rounds in a structured table format
-    console.log("Historical Collection Data\n");
+    logger.debug("Historical Collection Data\n");
     
     // Create header
     let table = "Historical Collection Data\n\n";
@@ -296,7 +297,7 @@ class TradingSimulator {
   
   // New method to pre-generate all simulation data
   generate_simulation_data() {
-    console.log("Pre-generating all simulation data");
+    logger.debug("Pre-generating all simulation data");
     
     // Reset simulation variables
     this.multiplier_values = [];
@@ -450,7 +451,7 @@ class TradingSimulator {
         collections: { ...collections }
       });
       
-      console.log(`Generated data for time ${current_time.toFixed(1)} min: ${JSON.stringify(collections)}, Market Multiplier=${current_multiplier}`);
+      logger.debug(`Generated data for time ${current_time.toFixed(1)} min: ${JSON.stringify(collections)}, Market Multiplier=${current_multiplier}`);
     }
     
     // Store final collection values
@@ -460,7 +461,7 @@ class TradingSimulator {
     this.finalMultiplier = (collection_progress.A_oxygen + collection_progress.B_oxygen) * 
                       (collection_progress.A_lithium + collection_progress.B_lithium);
     
-    console.log(`Pre-generated all simulation data. Final multiplier: ${this.finalMultiplier}`);
+    logger.debug(`Pre-generated all simulation data. Final multiplier: ${this.finalMultiplier}`);
     return true;
   }
   
@@ -504,7 +505,7 @@ class TradingSimulator {
       
       // If we need to catch up, do it in larger steps
       if (expectedIndex > this.displayed_time_index + 1) {
-        console.log(`Catching up from index ${this.displayed_time_index} to ${expectedIndex}`);
+        logger.debug(`Catching up from index ${this.displayed_time_index} to ${expectedIndex}`);
         
         // Fast-forward to catch up with expected time
         this.displayed_time_index = expectedIndex;
@@ -531,7 +532,7 @@ class TradingSimulator {
         // Update the last update timestamp
         this.lastUpdateTimestamp = Date.now();
         
-        // console.log(`Displaying time ${this.current_time.toFixed(1)} min: ${JSON.stringify(this.collection_progress)}, Market Multiplier=${this.current_multiplier}`);
+        // logger.debug(`Displaying time ${this.current_time.toFixed(1)} min: ${JSON.stringify(this.collection_progress)}, Market Multiplier=${this.current_multiplier}`);
         
         // Calculate the next step time with correction for any processing delay
         const nextStepTime = Math.max(10, stepDuration - (Date.now() % stepDuration));
@@ -620,7 +621,7 @@ class TradingSimulator {
         'B_lithium': mean_B_lithium
       });
     } catch (error) {
-      console.error('Error evaluating side trade expression:', error);
+      logger.error('Error evaluating side trade expression:', error);
       predicted_value = 20; // Fallback value
     }
     
@@ -630,7 +631,7 @@ class TradingSimulator {
     // Generate a unique trade ID (1-10000)
     const trade_id = Math.floor(Math.random() * 10000) + 1;
     
-    console.log(`Generated Side Trade id ${trade_id}: ${expression} = ${trade_price} (Expires at ${expiry_time} min)`);
+    logger.debug(`Generated Side Trade id ${trade_id}: ${expression} = ${trade_price} (Expires at ${expiry_time} min)`);
     
     // Create and return the side trade object
     return {
@@ -661,7 +662,7 @@ class TradingSimulator {
       const func = new Function('Math', `return ${jsExpr};`);
       return func(Math);
     } catch (error) {
-      console.error(`Error evaluating expression: ${jsExpr}`, error);
+      logger.error(`Error evaluating expression: ${jsExpr}`, error);
       return 0;
     }
   }
@@ -701,7 +702,7 @@ class TradingSimulator {
       
       return { error: 'Invalid trade format. Use "m b" for market buy or "s b 123" for side trade buy with ID 123' };
     } catch (error) {
-      console.error("Input error:", error);
+      logger.error("Input error:", error);
       return { error: error.message };
     }
   }
@@ -710,9 +711,9 @@ class TradingSimulator {
   show_results() {
     // Use the pre-calculated final multiplier
     const final_multiplier = this.finalMultiplier;
-    console.log(`Final Multiplier Value: ${final_multiplier}`);
+    logger.debug(`Final Multiplier Value: ${final_multiplier}`);
     
-    console.log("All Trades:");
+    logger.debug("All Trades:");
     let net_profit = 0;
     
     // Process all user trades to calculate profits
@@ -741,7 +742,7 @@ class TradingSimulator {
               'B_lithium': this.final_collection_progress.B_lithium
             });
           } catch (error) {
-            console.error('Error evaluating trade expression:', error);
+            logger.error('Error evaluating trade expression:', error);
             actual_value = price; // Fallback to recorded price
           }
         }
@@ -752,11 +753,11 @@ class TradingSimulator {
       net_profit += profit;
       
       // Display trade details
-      console.log(`${trade_type} ${action} at ${trade_time} min, Trade Price: ${trade_value}, Actual Price: ${actual_value}, Profit: ${profit}`);
+      logger.debug(`${trade_type} ${action} at ${trade_time} min, Trade Price: ${trade_value}, Actual Price: ${actual_value}, Profit: ${profit}`);
     }
     
     // Display net profit/loss
-    console.log(`Net Profit/Loss: ${net_profit}`);
+    logger.debug(`Net Profit/Loss: ${net_profit}`);
     
     // Store final values for API
     this.netProfit = net_profit;
@@ -797,7 +798,7 @@ class TradingSimulator {
   // API COMPATIBILITY METHODS
   
   start() {
-    console.log(`Starting simulation for ${this.sessionId}`);
+    logger.debug(`Starting simulation for ${this.sessionId}`);
     this.generate_live_collection();
     return true;
   }
@@ -816,19 +817,19 @@ class TradingSimulator {
     // Call show_results to calculate profits
     this.show_results();
     
-    console.log(`Simulation completed.`);
+    logger.debug(`Simulation completed.`);
     return true;
   }
   
   pause() {
     this.paused = true;
-    console.log(`Simulation paused at time ${this.current_time}`);
+    logger.debug(`Simulation paused at time ${this.current_time}`);
     return true;
   }
   
   resume() {
     this.paused = false;
-    console.log(`Simulation resumed at time ${this.current_time}`);
+    logger.debug(`Simulation resumed at time ${this.current_time}`);
     return true;
   }
   
@@ -843,14 +844,14 @@ class TradingSimulator {
       this.timer_id = null;
     }
     
-    console.log(`Simulation terminated at time ${this.current_time}`);
+    logger.debug(`Simulation terminated at time ${this.current_time}`);
     return true;
   }
   
   // Process user trade actions for API compatibility
   processTrade(type, action, id = null) {
     if (!this.active || !this.trade_active) {
-      console.log('Cannot process trade - simulation not active');
+      logger.debug('Cannot process trade - simulation not active');
       return false;
     }
     
@@ -859,18 +860,18 @@ class TradingSimulator {
     
     if (type === 'm') {
       this.user_trades.push([trade_input, this.current_multiplier, this.current_time]);
-      console.log(`Market ${action === 'b' ? 'buy' : 'sell'} at ${this.current_multiplier}`);
+      logger.debug(`Market ${action === 'b' ? 'buy' : 'sell'} at ${this.current_multiplier}`);
       return true;
     } else if (type === 's' && id) {
       // Find the side trade
       const trade = this.side_trades.find(t => t.id === parseInt(id));
       if (!trade) {
-        console.log(`Side trade with ID ${id} not found or expired`);
+        logger.debug(`Side trade with ID ${id} not found or expired`);
         return false;
       }
       
       this.user_trades.push([trade_input, trade.price, this.current_time]);
-      console.log(`Side trade ${action === 'b' ? 'buy' : 'sell'} for ID ${id} at price ${trade.price}`);
+      logger.debug(`Side trade ${action === 'b' ? 'buy' : 'sell'} for ID ${id} at price ${trade.price}`);
       
       // Remove the trade from the list
       this.side_trades = this.side_trades.filter(t => t.id !== parseInt(id));
@@ -1029,7 +1030,7 @@ multiplierSimulatorRoute.post('/start_simulation', (req, res) => {
   const sessionId = `session:${userId}`;
   
   try {
-    console.log(`Creating new simulation for ${sessionId}`);
+    logger.debug(`Creating new simulation for ${sessionId}`);
     const simulation = createSimulation(sessionId);
     simulation.start();
     
@@ -1044,7 +1045,7 @@ multiplierSimulatorRoute.post('/start_simulation', (req, res) => {
       session_id: sessionId
     });
   } catch (error) {
-    console.error(`Failed to start simulation: ${error.message}`);
+    logger.error(`Failed to start simulation: ${error.message}`);
     res.status(500).json({
       error: 'Failed to start simulation',
       details: error.message
@@ -1069,7 +1070,7 @@ multiplierSimulatorRoute.post('/stop_simulation/:sessionId', (req, res) => {
     
     res.json({ message: 'Simulation paused' });
   } catch (error) {
-    console.error(`Failed to pause simulation: ${error.message}`);
+    logger.error(`Failed to pause simulation: ${error.message}`);
     res.status(500).json({
       error: 'Failed to pause simulation',
       details: error.message
@@ -1094,7 +1095,7 @@ multiplierSimulatorRoute.post('/resume_simulation/:sessionId', (req, res) => {
     
     res.json({ message: 'Simulation resumed' });
   } catch (error) {
-    console.error(`Failed to resume simulation: ${error.message}`);
+    logger.error(`Failed to resume simulation: ${error.message}`);
     res.status(500).json({
       error: 'Failed to resume simulation',
       details: error.message
@@ -1112,7 +1113,7 @@ multiplierSimulatorRoute.post('/restart_simulation/:sessionId', (req, res) => {
     
     res.json({ message: 'Simulation restarted' });
   } catch (error) {
-    console.error(`Failed to restart simulation: ${error.message}`);
+    logger.error(`Failed to restart simulation: ${error.message}`);
     res.status(500).json({
       error: 'Failed to restart simulation',
       details: error.message
@@ -1132,7 +1133,7 @@ multiplierSimulatorRoute.post('/terminate_simulation/:sessionId', (req, res) => 
     
     res.json({ message: 'Simulation terminated' });
   } catch (error) {
-    console.error(`Failed to terminate simulation: ${error.message}`);
+    logger.error(`Failed to terminate simulation: ${error.message}`);
     res.status(500).json({
       error: 'Failed to terminate simulation',
       details: error.message
@@ -1150,7 +1151,7 @@ multiplierSimulatorRoute.get('/current_data/:sessionId', (req, res) => {
     const simulation = getOrCreateSimulation(fullSessionId);
     
     if (!simulation.active) {
-      console.log(`Simulation ${fullSessionId} not active - starting it`);
+      logger.debug(`Simulation ${fullSessionId} not active - starting it`);
       simulation.start();
     }
     
@@ -1186,7 +1187,7 @@ multiplierSimulatorRoute.get('/current_data/:sessionId', (req, res) => {
     
     res.json(responseData);
   } catch (error) {
-    console.error('Error fetching simulation data:', error);
+    logger.error('Error fetching simulation data:', error);
     
     // Return fallback data on error
     res.json({
@@ -1229,7 +1230,7 @@ multiplierSimulatorRoute.post('/sync/:sessionId', (req, res) => {
       server_time: Date.now()
     });
   } catch (error) {
-    console.error('Error during synchronization:', error);
+    logger.error('Error during synchronization:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -1260,7 +1261,7 @@ multiplierSimulatorRoute.get('/time_range/:sessionId', (req, res) => {
       current_time: simulation.current_time
     });
   } catch (error) {
-    console.error('Error fetching time range data:', error);
+    logger.error('Error fetching time range data:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -1286,7 +1287,7 @@ multiplierSimulatorRoute.post('/set_display_time/:sessionId', (req, res) => {
       res.status(400).json({ error: 'Invalid time index' });
     }
   } catch (error) {
-    console.error('Error setting display time:', error);
+    logger.error('Error setting display time:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -1384,7 +1385,7 @@ multiplierSimulatorRoute.post('/action/:sessionId', (req, res) => {
       }
     }
   } catch (error) {
-    console.error('Error processing trade:', error);
+    logger.error('Error processing trade:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -1407,7 +1408,7 @@ multiplierSimulatorRoute.post('/handle_input/:sessionId', (req, res) => {
       });
     });
   } catch (error) {
-    console.error('Error handling input:', error);
+    logger.error('Error handling input:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -1432,7 +1433,7 @@ multiplierSimulatorRoute.get('/results/:sessionId', (req, res) => {
     
     res.json(results);
   } catch (error) {
-    console.error('Error getting results:', error);
+    logger.error('Error getting results:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -1456,7 +1457,7 @@ multiplierSimulatorRoute.get('/metrics/errors', (req, res) => {
 
 // Root endpoint
 multiplierSimulatorRoute.get('/', (req, res) => {
-  console.log('Root endpoint accessed');
+  logger.debug('Root endpoint accessed');
   res.json({
     status: 'online',
     message: 'Multiplier Simulation API is running',
@@ -1488,7 +1489,7 @@ multiplierSimulatorRoute.post('/subscribe/:sessionId', (req, res) => {
       type: 'initial_data'
     });
   } catch (error) {
-    console.error('Error subscribing to simulation updates:', error);
+    logger.error('Error subscribing to simulation updates:', error);
     res.status(500).json({ error: error.message });
   }
 });

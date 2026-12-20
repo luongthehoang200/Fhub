@@ -3,6 +3,7 @@ import TopInvestors from "../../Database_Schema/market-data/TopInvestors.js";
 import CompanyPortfolio from "../../Database_Schema/market-data/CompanyPortfolio.js";
 import InvestorData from "../../Database_Schema/market-data/MarketValue.js";
 import mongoose from 'mongoose';
+import { logger } from "../../src/lib/logger.js";
 const superInvestorsRoute = express.Router();
 
 superInvestorsRoute.get("/", async (req, res) => {
@@ -30,8 +31,8 @@ superInvestorsRoute.get('/data/:investorId/:quarter', async (req, res) => {
 
         res.status(200).json(investorData);
     } catch (error) {
-        console.error("Error fetching investor data:", error);
-        res.status(500).json({ error: "Internal Server Error", details: error.message });
+        logger.error("Error fetching investor data:", error);
+        res.status(500).json({ error: "Internal Server Error" });
     }
 });
 
@@ -66,8 +67,8 @@ superInvestorsRoute.get('/data/:investorId', async (req, res) => {
 
         res.status(200).json({ quarters });
     } catch (error) {
-        console.error("Error fetching quarters:", error);
-        res.status(500).json({ error: "Internal Server Error", details: error.message });
+        logger.error("Error fetching quarters:", error);
+        res.status(500).json({ error: "Internal Server Error" });
     }
 });
 
@@ -82,8 +83,8 @@ superInvestorsRoute.get('/portfolio/:investorId/:cusip', async (req, res) => {
 
         res.status(200).json(portfolio);
     } catch (error) {
-        console.error("Error fetching portfolio:", error);
-        res.status(500).json({ error: "Internal Server Error", details: error.message });
+        logger.error("Error fetching portfolio:", error);
+        res.status(500).json({ error: "Internal Server Error" });
     }
 });
 
@@ -98,8 +99,8 @@ superInvestorsRoute.get('/portfolio/:investorId', async (req, res) => {
 
         res.status(200).json(portfolios);
     } catch (error) {
-        console.error("Error fetching portfolios:", error);
-        res.status(500).json({ error: "Internal Server Error", details: error.message });
+        logger.error("Error fetching portfolios:", error);
+        res.status(500).json({ error: "Internal Server Error" });
     }
 });
 
@@ -116,7 +117,7 @@ superInvestorsRoute.get("/recent-document", async (req, res) => {
         
         return res.status(200).json(recentDocument);
     } catch (error) {
-        console.error("Error fetching recent document:", error);
+        logger.error("Error fetching recent document:", error);
         return res.status(500).json({ error: "Internal server error" });
     }
 });
@@ -130,7 +131,7 @@ superInvestorsRoute.get("/investor-data-count", async (req, res) => {
             count: distinctCount.length
         });
     } catch (error) {
-        console.error("Error counting distinct investors:", error);
+        logger.error("Error counting distinct investors:", error);
         return res.status(500).json({ error: "Internal server error" });
     }
 });
@@ -144,7 +145,7 @@ superInvestorsRoute.get("/portfolio-investor-count", async (req, res) => {
             count: distinctCount.length
         });
     } catch (error) {
-        console.error("Error counting distinct portfolio investors:", error);
+        logger.error("Error counting distinct portfolio investors:", error);
         return res.status(500).json({ error: "Internal server error" });
     }
 });

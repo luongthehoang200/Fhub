@@ -1,0 +1,56 @@
+name: test
+
+on:
+  push:
+    branches: [main, revamp]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --legacy-peer-deps
+      - name: Cache MongoDB test binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}
+      - name: Backend tests (MongoDB in memory, no API keys, scripted LLM)
+        run: npm run test:backend
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Same layout as the Netlify build: some frontend packages (animate.css,
+      # swiper, ...) are declared in the root package.json.
+      - run: npm ci --ignore-scripts --legacy-peer-deps
+        working-directory: .
+      - run: npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+      - run: npx vitest run
+      - name: Production build
+        run: npx vue-cli-service build
+        env:
+          VUE_APP_DEPLOY_URL: https://example.invalid
+      - name: No API keys in the bundle
+        run: |
+          if grep -rEl "sk-[A-Za-z0-9_-]{20,}|dangerouslyAllowBrowser|x-access-token|X-RapidAPI-Key|X-MBX-APIKEY|api\.openai\.com|openrouter\.ai" dist; then
+            echo "::error::Secret or direct vendor call found in the frontend bundle"; exit 1
+          fi

@@ -233,7 +233,6 @@ const searchStocks = async (query) => {
     return results || [];
 
     // Approach 2: Try Finnhub API (alternative)
-    // const finnhubKey = process.env.VUE_APP_FINNHUB_KEY;
     // if (finnhubKey) {
     //   const response = await fetch(`https://finnhub.io/api/v1/search?q=${query}&token=${finnhubKey}`);
     //   const data = await response.json();

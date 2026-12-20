@@ -1,9 +1,10 @@
 import express from 'express';
 import StockTransaction from '../../Database_Schema/trading/StockTransaction.js';
-import UserHolding from '../../Database_Schema/finance/UserHolding.js';
-import User from '../../Database_Schema/core/User.js';
 import validateRequest from '../../utils/validation/validateRequest.js';
-import { isAuthenticated, isAdmin, isOwnerOrAdmin } from '../../middleware/auth.js';
+import { executePaperOrder } from '../../src/modules/paper/paperTrading.js';
+import { getMarketGateway } from '../../src/modules/market/index.js';
+import { isAuthenticated, isAdmin, isOwnerOrAdmin, canAccess } from '../../middleware/auth.js';
+import { logger } from "../../src/lib/logger.js";
 
 const stockTransactionRoute = express.Router();
 
@@ -12,7 +13,7 @@ stockTransactionRoute.route('/stock-transactions/:transactionId')
   // GET a stock transaction by ID
   .get(isAuthenticated, async (req, res) => {
     const transactionId = req.params.transactionId;
-    console.log('in /stock-transactions/:transactionId Route (GET) stock transaction with ID: ' + JSON.stringify(transactionId));
+    logger.debug('in /stock-transactions/:transactionId Route (GET) stock transaction with ID: ' + JSON.stringify(transactionId));
     try {
       let transaction = await StockTransaction.findById(transactionId);
       if (!transaction) {
@@ -26,12 +27,13 @@ stockTransactionRoute.route('/stock-transactions/:transactionId')
       
       return res.status(200).json(transaction);
     } catch (err) {
-      return res.status(501).send(`Unexpected error occurred when looking for stock transaction with ID: ${transactionId} in database: ${err}`);
+      return res.status(500).send(`Unexpected error occurred when looking for stock transaction with ID: ${transactionId} in database`);
     }
   })
 
   // PUT: update a stock transaction with a given ID
-  .put(isAuthenticated, validateRequest(StockTransaction.schema), async (req, res) => {
+  // Admin-only: editing a past trade would put cash and holdings out of sync.
+  .put(isAdmin, validateRequest(StockTransaction.schema), async (req, res) => {
     const { stockSymbol, type, quantity, price, userId } = req.body;
     const transactionId = req.params.transactionId;
 
@@ -44,9 +46,14 @@ stockTransactionRoute.route('/stock-transactions/:transactionId')
       return res.status(403).json({ message: 'Forbidden: You can only update your own transactions' });
     }
 
-    console.log('in /stock-transactions/:transactionId Route (PUT) stock transaction with ID: ' + transactionId);
-
     try {
+      const existing = await StockTransaction.findById(transactionId).select("userId");
+      if (!existing) {
+        return res.status(404).send(`Cannot find stock transaction with ID: ${transactionId}`);
+      }
+      if (!canAccess(req.user, existing.userId)) {
+        return res.status(403).json({ message: 'Forbidden: You can only update your own transactions' });
+      }
       const updatedTransaction = await StockTransaction.findByIdAndUpdate(
         transactionId,
         { stockSymbol, type, quantity, price, userId },
@@ -57,17 +64,17 @@ stockTransactionRoute.route('/stock-transactions/:transactionId')
         return res.status(404).send(`Cannot find stock transaction with ID: ${transactionId}`);
       }
 
-      console.log("Stock transaction updated: ", updatedTransaction);
+      logger.debug("Stock transaction updated: ", updatedTransaction);
       return res.status(200).json({ message: 'Stock transaction updated successfully', updatedTransaction });
     } catch (error) {
-      return res.status(501).send(`Unexpected error occurred when updating stock transaction with ID: ${transactionId} in database: ${error}`);
+      return res.status(500).send(`Unexpected error occurred when updating stock transaction with ID: ${transactionId} in database`);
     }
   })
 
   // DELETE a stock transaction by ID
   .delete(isAuthenticated, async (req, res) => {
     const transactionId = req.params.transactionId;
-    console.log('In /stock-transactions/:transactionId Route (DELETE) stock transaction with ID: ' + transactionId);
+    logger.debug('In /stock-transactions/:transactionId Route (DELETE) stock transaction with ID: ' + transactionId);
 
     try {
       // First check if the transaction exists and belongs to the user
@@ -82,10 +89,10 @@ stockTransactionRoute.route('/stock-transactions/:transactionId')
       }
       
       await StockTransaction.findByIdAndDelete(transactionId);
-      console.log('Stock transaction deleted: ', transaction);
+      logger.debug('Stock transaction deleted: ', transaction);
       return res.status(204).send('Stock transaction deleted successfully');
     } catch (error) {
-      return res.status(501).send(`Unexpected error occurred when deleting stock transaction with ID: ${transactionId} in database: ${error}`);
+      return res.status(500).send(`Unexpected error occurred when deleting stock transaction with ID: ${transactionId} in database`);
     }
   });
 
@@ -93,20 +100,20 @@ stockTransactionRoute.route('/stock-transactions/:transactionId')
 stockTransactionRoute.route('/stock-transactions')
   // GET all stock transactions
   .get(isAdmin, async (req, res) => {
-    console.log("in /stock-transactions route (GET) all stock transactions");
+    logger.debug("in /stock-transactions route (GET) all stock transactions");
     try {
       const transactions = await StockTransaction.find();
       return res.status(200).json(transactions);
     } catch (error) {
-      return res.status(500).send("Internal server error: " + error);
+      return res.status(500).send("Internal server error: ");
     }
   })
 
   // POST a new stock transaction
   .post(isAuthenticated, validateRequest(StockTransaction.schema), async (req, res) => {
-    console.log('in /stock-transactions Route (POST) new stock transaction to database')
+    logger.debug('in /stock-transactions Route (POST) new stock transaction to database')
     const { stockSymbol, type, quantity, price, userId } = req.body;
-    console.log(req.body);
+    logger.debug(req.body);
 
     if (!stockSymbol || !type || quantity === undefined || price === undefined || !userId) {
       return res.status(400).send("Stock symbol, type, quantity, price, and userId are required");
@@ -118,76 +125,23 @@ stockTransactionRoute.route('/stock-transactions')
     }
 
     try {
-      const user = await User.findById(userId);
-      const holding = await UserHolding.findOne({userId : userId});
-      if (!user || !holding) {
-        return res.status(404).send("User not found");
-      }
-
-      const totalCost = quantity * price;
-
-      if (type === "buy") {
-        if (user.bankingAccountData.cash < totalCost) {
-          return res.status(400).send("Insufficient cash to buy stocks");
-        }
-        user.bankingAccountData.cash = parseFloat(
-          (user.bankingAccountData.cash - totalCost).toFixed(2)
-        );
-        user.bankingAccountData.stockValue = parseFloat(
-          (user.bankingAccountData.stockValue + totalCost).toFixed(2)
-        );
-        let stock = holding.stocks.find(stock => stock.stockSymbol === stockSymbol);
-        if (stock) {
-          stock.quantity += quantity;
-          stock.purchasePrice = parseFloat(
-            (stock.purchasePrice + totalCost).toFixed(2)
-          );
-        }
-        else {
-          holding.stocks.push({ stockSymbol, quantity, purchasePrice: totalCost });
-        }
-      }
-      else if (type === "sell") {
-        let stock = holding.stocks.find(stock => stock.stockSymbol === stockSymbol);
-        if (!stock || stock.quantity < quantity) {
-          return res.status(400).send("Not enough stock value to sell");
-        }
-        user.bankingAccountData.cash = parseFloat(
-          (user.bankingAccountData.cash + totalCost).toFixed(2)
-        );
-        user.bankingAccountData.stockValue = parseFloat(
-          (user.bankingAccountData.stockValue - totalCost).toFixed(2)
-        );
-        stock.quantity -= quantity;
-        stock.purchasePrice = parseFloat(
-          (stock.purchasePrice - totalCost).toFixed(2)
-        );
-
-        if (stock.quantity === 0) {
-          holding.stocks = holding.stocks.filter(stock => stock.stockSymbol !== stockSymbol);
-        }
-        
-      }
-      else {
-        return res.status(400).send("Invalid transaction type");
-      }
-
-      await user.save();
-      await holding.save();
-
-      const transaction = new StockTransaction({
-        stockSymbol,
-        type,
-        quantity,
-        price,
-        userId
+      // The fill price comes from the server's market data, not the request.
+      const { transaction } = await executePaperOrder({
+        userId,
+        symbol: stockSymbol,
+        side: type,
+        quantity: Number(quantity),
+        gateway: getMarketGateway(),
+        // Manual simulator trades only need the basic checks (cash, holdings).
+        limits: { maxOrderValue: Infinity, maxPositionPct: 1, maxOrdersPerBatch: 1 },
+        fallbackPrice: price,
       });
-
-      const savedTransaction = await transaction.save();
-      console.log("Stock transaction saved: ", savedTransaction);
-      return res.status(201).json(savedTransaction);
+      return res.status(201).json(transaction);
     } catch (error) {
-      return res.status(500).send("Unexpected error occurred when saving stock transaction to database: " + error);
+      if (error.code === "ORDER_REJECTED") {
+        return res.status(400).send(error.reasons.join("; "));
+      }
+      return res.status(500).send("Unexpected error occurred when saving stock transaction");
     }
   })
 
@@ -196,7 +150,7 @@ stockTransactionRoute.route('/stock-transactions/u/:userId')
   // GET all stock transactions for a specific userId
   .get(isOwnerOrAdmin, async (req, res) => {
     const userId = req.params.userId;
-    console.log('in /stock-transactions/u/:userId Route (GET) stock transactions with userId:' + JSON.stringify(userId));
+    logger.debug('in /stock-transactions/u/:userId Route (GET) stock transactions with userId:' + JSON.stringify(userId));
     try {
       let transactions = await StockTransaction.find({ "userId": userId });
       // Return empty array instead of 404 if no transactions found
@@ -205,7 +159,7 @@ stockTransactionRoute.route('/stock-transactions/u/:userId')
       }
       return res.status(200).json(transactions);
     } catch (err) {
-      return res.status(501).send(`Unexpected error occurred when looking for stock transactions with userId: ${userId} in database: ${err}`);
+      return res.status(500).send(`Unexpected error occurred when looking for stock transactions with userId: ${userId} in database`);
     }
   })
 
@@ -215,7 +169,7 @@ stockTransactionRoute.route('/stock-transactions/u/:userId')
     if (!userId) {
       return res.status(400).send("Missing userId in request parameters");
     }
-    console.log('In /stock-transactions/u/:userId Route (DELETE) for stock transactions with userId: ' + userId);
+    logger.debug('In /stock-transactions/u/:userId Route (DELETE) for stock transactions with userId: ' + userId);
     try {
       let transactions = await StockTransaction.deleteMany({ "userId": userId });
       if (!transactions.deletedCount) {
@@ -223,7 +177,7 @@ stockTransactionRoute.route('/stock-transactions/u/:userId')
       }
       return res.status(200).send(`All stock transactions with userId: ${userId} deleted successfully`);
     } catch (err) {
-      return res.status(501).send(`Unexpected error occurred when deleting stock transactions with userId: ${userId} from database: ${err}`);
+      return res.status(500).send(`Unexpected error occurred when deleting stock transactions with userId: ${userId} from database`);
     }
   });
 

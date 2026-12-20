@@ -1,5 +1,6 @@
 import express from 'express';
 import Compare from '../../Database_Schema/finance/FCompare.js';
+import { logger } from "../../src/lib/logger.js";
 
 const router = express.Router();
 
@@ -11,7 +12,7 @@ router.get('/banks', async (req, res) => {
 
         res.json(banks);
     } catch (error) {
-        console.error('Error fetching bank data:', error);
+        logger.error('Error fetching bank data:', error);
         res.status(500).json({ error: 'Failed to fetch bank data' });
     }
 });

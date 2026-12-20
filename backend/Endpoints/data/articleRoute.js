@@ -1,5 +1,6 @@
 import express from "express";
 import Article from "../../Database_Schema/social/Article.js";
+import { isAdmin } from "../../middleware/auth.js";
 
 const articleRoute = express.Router();
 
@@ -13,12 +14,12 @@ articleRoute.get("/", async (req, res) => {
 
     res.json(articles);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Could not load articles" });
   }
 });
 
 // POST /api/articles — Create a new article (for scraper or manual)
-articleRoute.post("/", async (req, res) => {
+articleRoute.post("/", isAdmin, async (req, res) => {
   const {
     title,
     description,

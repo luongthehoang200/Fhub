@@ -9,10 +9,10 @@
 
 
 <script>
+import { VENDOR_RELAY } from "@/services/vendorApi";
 import axios from 'axios';
 import { createChart } from 'lightweight-charts';
 
-const API_KEY = process.env.VUE_APP_STOCK_KEY;
 
 export default {
   name: 'StockPopup',
@@ -42,7 +42,7 @@ export default {
   methods: {
   async fetchChartData(symbol) {
     try {
-      const response = await axios.get(`https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&apikey=${API_KEY}`);
+      const response = await axios.get(`${VENDOR_RELAY}/alphavantage/query?function=TIME_SERIES_DAILY&symbol=${symbol}`);
       const timeSeries = response.data['Time Series (Daily)'];
 
       if (!timeSeries) {
@@ -76,7 +76,7 @@ export default {
 
     this.updateInterval = setInterval(async () => {
       try {
-        const response = await axios.get(`https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY&symbol=${symbol}&interval=60min&apikey=${API_KEY}`);
+        const response = await axios.get(`${VENDOR_RELAY}/alphavantage/query?function=TIME_SERIES_INTRADAY&symbol=${symbol}&interval=60min`);
         const timeSeries = response.data['Time Series (60min)'];
 
         if (!timeSeries) {

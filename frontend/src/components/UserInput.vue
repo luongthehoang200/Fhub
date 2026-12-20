@@ -86,7 +86,6 @@
 </template>
 
 <script>
-import axios from "axios";
 
 export default {
 	name: "UserInput",
@@ -319,49 +318,37 @@ export default {
 			this.$refs.fileInput.value = "";
 		},
 
-		// Start Recording
-		async startRecording() {
+		// Voice input with the browser's Web Speech API (no audio leaves the
+		// browser for a third-party API, and no API key is needed).
+		startRecording() {
+			const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+			if (!Recognition) {
+				alert("Voice input is not supported in this browser. Try Chrome or Edge.");
+				return;
+			}
 			this.isRecording = true;
-			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-			this.mediaRecorder = new MediaRecorder(stream);
-			this.audioChunks = [];
-
-			this.mediaRecorder.ondataavailable = (event) => {
-				this.audioChunks.push(event.data);
+			const recognition = new Recognition();
+			recognition.lang = this.$i18n?.locale === "vi" ? "vi-VN" : "en-US";
+			recognition.interimResults = true;
+			recognition.onresult = (event) => {
+				const text = Array.from(event.results).map((r) => r[0].transcript).join("");
+				this.messageText = text;
+				this.isTyping = Boolean(text);
 			};
-
-			this.mediaRecorder.start();
+			recognition.onerror = () => {
+				this.isRecording = false;
+			};
+			recognition.onend = () => {
+				this.isRecording = false;
+			};
+			this.mediaRecorder = recognition;
+			recognition.start();
 		},
 
-		// Stop Recording & Convert Speech to Text
-		async stopRecording() {
+		stopRecording() {
 			if (!this.isRecording) return;
 			this.isRecording = false;
-			this.mediaRecorder.stop();
-
-			this.mediaRecorder.onstop = async () => {
-				const audioBlob = new Blob(this.audioChunks, { type: "audio/wav" });
-				const formData = new FormData();
-				formData.append("file", audioBlob);
-				formData.append("model", "whisper-1");
-
-				try {
-					const response = await axios.post(
-						"https://api.openai.com/v1/audio/transcriptions",
-						formData,
-						{
-							headers: {
-								Authorization: `Bearer ${process.env.VUE_APP_OPENAI_API_KEY}`,
-							},
-						}
-					);
-
-					this.messageText = response.data.text; // Insert transcribed text into input box
-					this.isTyping = true; // Show send button if text appears
-				} catch (error) {
-					console.error("Speech-to-text failed:", error);
-				}
-			};
+			this.mediaRecorder?.stop();
 		},
 	},
 };

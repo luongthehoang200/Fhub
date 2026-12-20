@@ -26,11 +26,10 @@ import ChatFrame from './ChatFrame.vue';
 import UserInput from './UserInput.vue';
 import News from '../Risk&Chat/News.vue';
 import DisplayCrypto from './DisplayCrypto.vue';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { serverGenAI } from "@/services/serverAI";
 import defaultImage from "@/assets/anonymous.png";
 
-const apiKey = process.env.VUE_APP_GEMINI_API_KEY;
-const genAI = new GoogleGenerativeAI(apiKey);
+const genAI = serverGenAI;
 
 export default {
     name: 'RiskChat',

@@ -22,6 +22,7 @@
   </template>
   
   <script>
+import { VENDOR_RELAY } from "@/services/vendorApi";
   import { Chart, registerables } from 'chart.js'
   import 'chartjs-adapter-date-fns'; // Import date adapter
   import { enUS } from 'date-fns/locale'; // Import locale if needed
@@ -174,11 +175,6 @@
         this.error = false;
         this.errorMessage = '';
         try {
-          const apiKey = process.env.VUE_APP_STOCK_API_KEY_FINNHUB;
-          if (!apiKey) {
-            throw new Error('Finnhub API key not configured. Please set VUE_APP_STOCK_API_KEY_FINNHUB in your .env file.');
-          }
-
           const { to, from, resolution } = this.calculateTimeParams();
           // Ensure 'to' is not in the future beyond what Finnhub allows (usually current time)
           const currentTimestamp = Math.floor(Date.now() / 1000);
@@ -189,7 +185,7 @@
                throw new Error('Invalid time range: "from" date is not earlier than "to" date.');
           }
 
-          const url = `https://finnhub.io/api/v1/stock/candle?symbol=${this.stockCode}&resolution=${resolution}&from=${from}&to=${adjustedTo}&token=${apiKey}`;
+          const url = `${VENDOR_RELAY}/finnhub/stock/candle?symbol=${this.stockCode}&resolution=${resolution}&from=${from}&to=${adjustedTo}`;
           
           const response = await axios.get(url);
           const data = response.data;

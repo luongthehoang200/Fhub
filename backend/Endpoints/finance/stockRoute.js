@@ -1,8 +1,9 @@
 import express from 'express';
 import StockPrice from '../../Database_Schema/market-data/Stock.js';
 import validateRequest from '../../utils/validation/validateRequest.js';
-import { isAuthenticated } from '../../middleware/auth.js';
+import { isAdmin, isAuthenticated } from '../../middleware/auth.js';
 import axios from 'axios';
+import { logger } from "../../src/lib/logger.js";
 
 const stockRoute = express.Router();
 
@@ -13,7 +14,7 @@ async function getSharesOutstanding(symbol) {
         // Note: You'll need to add your API key to the environment variables
         const apiKey = process.env.ALPHA_VANTAGE_API_KEY;
         if (!apiKey) {
-            console.warn('ALPHA_VANTAGE_API_KEY not configured, skipping shares outstanding lookup');
+            logger.warn('ALPHA_VANTAGE_API_KEY not configured, skipping shares outstanding lookup');
             return null;
         }
         
@@ -30,7 +31,7 @@ async function getSharesOutstanding(symbol) {
         }
         return null;
     } catch (error) {
-        console.warn(`Failed to get shares outstanding for ${symbol}:`, error.message);
+        logger.warn(`Failed to get shares outstanding for ${symbol}:`, error.message);
         return null;
     }
 }
@@ -226,10 +227,10 @@ stockRoute.get("/api/stocks", isAuthenticated, async (req, res) => {
         } else {
             // Complex multi-filter logic: Proper OR within filter types, AND across filter types
             // Expected: (Sector1 OR Sector2) AND (MarketCap1 OR MarketCap2) AND (Volume1 OR Volume2)
-            console.log(`🔄 Implementing multi-filter logic (OR within types, AND across types):`);
-            console.log(`  Sectors: ${sectors.join(', ') || 'none'}`);
-            console.log(`  Market Cap Tiers: ${marketCapTiers.join(', ') || 'none'}`);
-            console.log(`  Volume Presets: ${volumePresets.join(', ') || 'none'}`);
+            logger.debug(`🔄 Implementing multi-filter logic (OR within types, AND across types):`);
+            logger.debug(`  Sectors: ${sectors.join(', ') || 'none'}`);
+            logger.debug(`  Market Cap Tiers: ${marketCapTiers.join(', ') || 'none'}`);
+            logger.debug(`  Volume Presets: ${volumePresets.join(', ') || 'none'}`);
             
             // Optimization: Only generate combinations for sector + volume
             // Market cap will be applied as post-processing since TradingView API doesn't have direct market cap filters
@@ -245,7 +246,7 @@ stockRoute.get("/api/stocks", isAuthenticated, async (req, res) => {
                 });
             });
             
-            console.log(`  Generated ${filterCombinations.length} filter combinations`);
+            logger.debug(`  Generated ${filterCombinations.length} filter combinations`);
             
             // Make API calls for each combination
             const apiPromises = filterCombinations.map(async (combo, index) => {
@@ -362,10 +363,10 @@ stockRoute.get("/api/stocks", isAuthenticated, async (req, res) => {
                         }
                     );
                     
-                    console.log(`  ✅ Combination ${index + 1} (${JSON.stringify(combo)}): ${response.data.data.length} stocks`);
+                    logger.debug(`  ✅ Combination ${index + 1} (${JSON.stringify(combo)}): ${response.data.data.length} stocks`);
                     return response.data.data;
                 } catch (error) {
-                    console.error(`  ❌ Combination ${index + 1} failed:`, error.message);
+                    logger.error(`  ❌ Combination ${index + 1} failed:`, error.message);
                     return [];
                 }
             });
@@ -387,13 +388,13 @@ stockRoute.get("/api/stocks", isAuthenticated, async (req, res) => {
             allResults = Array.from(stockMap.values());
             totalCount = allResults.length;
             
-            console.log(`  📊 Combined results: ${totalCount} unique stocks from ${filterCombinations.length} combinations`);
+            logger.debug(`  📊 Combined results: ${totalCount} unique stocks from ${filterCombinations.length} combinations`);
         }
         
         // Apply market cap filtering if requested (post-processing)
         let filteredData = allResults;
         if (marketCapTiers.length > 0) {
-            console.log(`🔄 Applying market cap filtering for: ${marketCapTiers.join(', ')}`);
+            logger.debug(`🔄 Applying market cap filtering for: ${marketCapTiers.join(', ')}`);
             
             // Filter stocks based on market cap - check if stock matches ANY of the selected tiers (OR logic)
             filteredData = allResults.filter(stock => {
@@ -426,7 +427,7 @@ stockRoute.get("/api/stocks", isAuthenticated, async (req, res) => {
                 return matchesAnyTier;
             });
             
-            console.log(`  📊 Market cap filtering: ${allResults.length} -> ${filteredData.length} stocks (matching any of: ${marketCapTiers.join(', ')})`);
+            logger.debug(`  📊 Market cap filtering: ${allResults.length} -> ${filteredData.length} stocks (matching any of: ${marketCapTiers.join(', ')})`);
         }
         
         // Calculate market cap distribution across ALL filtered stocks
@@ -521,7 +522,7 @@ stockRoute.get("/api/stocks", isAuthenticated, async (req, res) => {
         const formattedData = paginatedResults.map((stock, index) => {
             // Log first few stocks to debug
             if (index < 3) {
-                console.log(`📊 Stock ${index}:`, {
+                logger.debug(`📊 Stock ${index}:`, {
                     symbol: stock.d[0],
                     name: stock.d[1],
                     description: stock.d[2],
@@ -571,8 +572,8 @@ stockRoute.get("/api/stocks", isAuthenticated, async (req, res) => {
             sectorCounts: sectorCounts // Add sector distribution
         });
     } catch (error) {
-        console.error("Error fetching data from TradingView:", error);
-        console.error("Request parameters:", req.query);
+        logger.error("Error fetching data from TradingView:", error);
+        logger.error("Request parameters:", req.query);
         res.status(500).json({ 
             error: "Failed to fetch data",
             details: error.message
@@ -728,10 +729,10 @@ stockRoute.get("/api/stocks/counts", async (req, res) => {
         } else {
             // Complex multi-filter logic: Proper OR within filter types, AND across filter types
             // Expected: (Sector1 OR Sector2) AND (MarketCap1 OR MarketCap2) AND (Volume1 OR Volume2)
-            console.log(`🔄 Implementing multi-filter logic for counts (OR within types, AND across types):`);
-            console.log(`  Sectors: ${sectors.join(', ') || 'none'}`);
-            console.log(`  Market Cap Tiers: ${marketCapTiers.join(', ') || 'none'}`);
-            console.log(`  Volume Presets: ${volumePresets.join(', ') || 'none'}`);
+            logger.debug(`🔄 Implementing multi-filter logic for counts (OR within types, AND across types):`);
+            logger.debug(`  Sectors: ${sectors.join(', ') || 'none'}`);
+            logger.debug(`  Market Cap Tiers: ${marketCapTiers.join(', ') || 'none'}`);
+            logger.debug(`  Volume Presets: ${volumePresets.join(', ') || 'none'}`);
             
             // Optimization: Only generate combinations for sector + volume
             // Market cap will be applied as post-processing since TradingView API doesn't have direct market cap filters
@@ -747,7 +748,7 @@ stockRoute.get("/api/stocks/counts", async (req, res) => {
                 });
             });
             
-            console.log(`  Generated ${filterCombinations.length} filter combinations for counts`);
+            logger.debug(`  Generated ${filterCombinations.length} filter combinations for counts`);
             
             // Make API calls for each combination
             const apiPromises = filterCombinations.map(async (combo, index) => {
@@ -859,10 +860,10 @@ stockRoute.get("/api/stocks/counts", async (req, res) => {
                         }
                     );
                     
-                    console.log(`  ✅ Count combination ${index + 1} (${JSON.stringify(combo)}): ${response.data.totalCount} stocks`);
+                    logger.debug(`  ✅ Count combination ${index + 1} (${JSON.stringify(combo)}): ${response.data.totalCount} stocks`);
                     return response.data.totalCount;
                 } catch (error) {
-                    console.error(`  ❌ Count combination ${index + 1} failed:`, error.message);
+                    logger.error(`  ❌ Count combination ${index + 1} failed:`, error.message);
                     return 0;
                 }
             });
@@ -873,8 +874,8 @@ stockRoute.get("/api/stocks/counts", async (req, res) => {
             // Sum up all counts (this gives us the OR logic within each filter type)
             totalCount = allCounts.reduce((sum, count) => sum + count, 0);
             
-            console.log(`  📊 Individual counts: ${allCounts.join(', ')}`);
-            console.log(`  📊 Combined counts: ${totalCount} total stocks from ${filterCombinations.length} combinations`);
+            logger.debug(`  📊 Individual counts: ${allCounts.join(', ')}`);
+            logger.debug(`  📊 Combined counts: ${totalCount} total stocks from ${filterCombinations.length} combinations`);
         }
         
         res.json({
@@ -883,8 +884,8 @@ stockRoute.get("/api/stocks/counts", async (req, res) => {
             note: marketCapTiers.length > 0 ? 'Count is approximate. Market cap filtering is applied post-API call.' : undefined
         });
     } catch (error) {
-        console.error("Error fetching stock counts:", error);
-        console.error("Request parameters:", req.query);
+        logger.error("Error fetching stock counts:", error);
+        logger.error("Request parameters:", req.query);
         res.status(500).json({ 
             error: "Failed to fetch stock counts",
             details: error.message
@@ -892,14 +893,14 @@ stockRoute.get("/api/stocks/counts", async (req, res) => {
     }
 });
 
-stockRoute.post("/updateStockDB", validateRequest(StockPrice.schema), async (req, res) => {
+stockRoute.post("/updateStockDB", isAdmin, validateRequest(StockPrice.schema), async (req, res) => {
     const symbol = req.body.symbol;
     const listOfPrice = req.body.data;
     try {
         await getStockPrice(symbol, listOfPrice);
         return res.status(200).send(`Success saving data for Stock ${symbol}`);
     } catch (error) {
-        return res.status(501).send("Internal error: " + error);
+        return res.status(500).send("Internal error: ");
     }
 });
 
@@ -907,7 +908,7 @@ stockRoute.get("/latestStock", isAuthenticated, async (req, res) => {
     try {
         const latestEntry = await StockPrice.findOne().sort({ date: -1 }).exec();
         if (latestEntry) {
-            console.log(latestEntry.date);
+            logger.debug(latestEntry.date);
             return res.status(200).json(latestEntry.date);
         } else {
             return res.status(404).send("No latest entry found");
@@ -929,17 +930,17 @@ async function getLatestDate(symbol) {
 async function getStockPrice(symbol, listOfPrice) {
     try {
         const latestDateInDB = await getLatestDate(symbol);
-        console.log(`Latest Date for ${symbol}: `, new Date(latestDateInDB));
+        logger.debug(`Latest Date for ${symbol}: `, new Date(latestDateInDB));
         for (const data of listOfPrice) {
             const recordDate = data["date"];
             if (!latestDateInDB || new Date(recordDate) > new Date(latestDateInDB)) {
-                console.log(`Saving data for ${symbol} for date ${recordDate}`);
+                logger.debug(`Saving data for ${symbol} for date ${recordDate}`);
                 await saveNewStock(symbol, data, recordDate);
             }
         }
-        console.log(`Saving Stock ${symbol} complete!`);
+        logger.debug(`Saving Stock ${symbol} complete!`);
     } catch (error) {
-        console.log('Error in getStockPrice:', error);
+        logger.debug('Error in getStockPrice:', error);
     }
 }
 
@@ -955,9 +956,9 @@ async function saveNewStock(symbol, data, recordDate) {
     });
     try {
         await newStock.save();
-        console.log("Stock saved successfully", symbol);
+        logger.debug("Stock saved successfully", symbol);
     } catch (error) {
-        console.log("Error saving new stock", error);
+        logger.debug("Error saving new stock", error);
     }
 }
 
@@ -982,7 +983,7 @@ stockRoute.get("/market/popular-stocks", isAuthenticated, async (req, res) => {
             count: popularStocks.length
         });
     } catch (error) {
-        console.error("Error fetching popular stocks:", error);
+        logger.error("Error fetching popular stocks:", error);
         res.status(500).json({ error: "Failed to fetch popular stocks" });
     }
 });

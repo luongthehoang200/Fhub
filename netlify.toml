@@ -13,10 +13,10 @@
 [functions]
   node_bundler = "esbuild"
   included_files = ["backend/**/*"]
-  external_node_modules = ["@google/generative-ai", "groq-sdk", "openai", "axios", "mongoose"]
+  external_node_modules = ["@google/generative-ai", "groq-sdk", "openai", "axios", "mongoose", "mongodb"]
   
 [build.environment]
-  NODE_VERSION = "20"
+  NODE_VERSION = "22"
   NPM_FLAGS = "--legacy-peer-deps"
   NODE_OPTIONS = "--no-warnings"
 

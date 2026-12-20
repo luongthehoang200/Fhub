@@ -70,6 +70,7 @@
 </template>
 
 <script>
+import { gptServices } from "@/services/gptServices";
 import { Chart } from 'chart.js/auto';
 import axios from 'axios';
 import { debounce } from 'lodash';
@@ -365,7 +366,6 @@ export default {
     },
 
     async generateInvestmentInsights() {
-      const url = "https://openrouter.ai/api/v1/chat/completions";
       try {
         // Prepare investment data for analysis
         let investmentData = this._chart.data.datasets.map((dataset, index) => {
@@ -378,9 +378,7 @@ export default {
         let formattedData = investmentData.map(d => `${d.label}: ${d.values}`).join("\n");
 
         // Fetch investment insights from DeepSeek API
-        const investmentResponse = await axios.post(url, {
-          model: "deepseek/deepseek-chat:free",
-          messages: [
+        const investmentResponse = await gptServices([
             {
               role: "system",
               content: "You are a financial analyst providing insights on investment growth based on historical data."
@@ -391,17 +389,10 @@ export default {
               ${formattedData}
               Provide 2-3 sentences of insights on investment trends, potential growth, and areas of improvement.`
             }
-          ]
-        }, {
-          headers: {
-            'Authorization': `Bearer ${process.env.VUE_APP_DEEPSEEK_API_KEY}`,
-            "Content-Type": "application/json",
-            "Accept": "application/json"
-          }
-        });
+          ]);
         
 
-        const investmentInsights = investmentResponse.data.choices[0].message.content;
+        const investmentInsights = investmentResponse;
 
         return investmentInsights;
       } catch (error) {

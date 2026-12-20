@@ -53,6 +53,7 @@
 </template>
 
 <script>
+import { VENDOR_RELAY } from "@/services/vendorApi";
 import { inject, onMounted, onBeforeUnmount, shallowRef, ref, nextTick, computed } from 'vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -65,17 +66,12 @@ const md = new MarkdownIt({
   typographer: true,
 })
 
-const API_KEY = process.env.VUE_APP_REAL_ESTATE_KEY;
-const BASE_URL = 'https://zillow-com1.p.rapidapi.com/propertyExtendedSearch';
+const BASE_URL = `${VENDOR_RELAY}/zillow/propertyExtendedSearch`;
 
 const getPropertyData = async (location) => {
   try {
     const response = await axios.get(BASE_URL, {
-      params: { location: location.name },
-      headers: {
-        'X-RapidAPI-Key': API_KEY,
-        'X-RapidAPI-Host': 'zillow-com1.p.rapidapi.com',
-      },
+      params: { location: location.name }, // key added by the backend relay
     });
     return response.data;
   } catch (error) {

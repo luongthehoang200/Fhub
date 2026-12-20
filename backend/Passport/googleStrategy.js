@@ -1,14 +1,15 @@
 import GoogleStrategy from "passport-google-oauth2";
 import User from "../Database_Schema/core/User.js";
+import { logger } from "../src/lib/logger.js";
 
 // Determine callback URL based on environment
 const callbackURL = process.env.NETLIFY_DEV === "true"
   ? "http://localhost:8888/.netlify/functions/server/auth/google/callback"
   : process.env.GOOGLE_REDIRECT_URI || "https://finbud.net/.netlify/functions/server/auth/google/callback";
 
-console.log("🔧 Google OAuth Configuration:");
-console.log("   NETLIFY_DEV:", process.env.NETLIFY_DEV);
-console.log("   Callback URL:", callbackURL);
+logger.debug("🔧 Google OAuth Configuration:");
+logger.debug("   NETLIFY_DEV:", process.env.NETLIFY_DEV);
+logger.debug("   Callback URL:", callbackURL);
 
 const googleStrategy = new GoogleStrategy.Strategy(
   {
@@ -18,14 +19,14 @@ const googleStrategy = new GoogleStrategy.Strategy(
   },
   async (accessToken, refreshToken, profile, done) => {
     try {
-      console.log("User authenticated through Google");
+      logger.debug("User authenticated through Google");
       const userEmail = profile.email;
 
       if (!userEmail) {
         return done(new Error("No email provided from Google"));
       }
 
-      console.log("Checking if user exists:", userEmail);
+      logger.debug("Checking if user exists:", userEmail);
 
       // Check for existing user by either email or username
       let existingUser = await User.findOne({
@@ -33,7 +34,7 @@ const googleStrategy = new GoogleStrategy.Strategy(
       });
 
       if (existingUser) {
-        console.log("Existing user found");
+        logger.debug("Existing user found");
         
         // Update user profile with Google data only if missing
         if (profile) {
@@ -49,7 +50,7 @@ const googleStrategy = new GoogleStrategy.Strategy(
           if (!existingUser.identityData?.displayName && (profile.displayName || profile.given_name)) {
             updateData["identityData.displayName"] = 
               profile.displayName || profile.given_name || "User";
-            console.log("Setting initial display name from Google:", updateData["identityData.displayName"]);
+            logger.debug("Setting initial display name from Google:", updateData["identityData.displayName"]);
           }
           
           // Only update first/last name if missing (respect user customization)
@@ -66,15 +67,15 @@ const googleStrategy = new GoogleStrategy.Strategy(
               { $set: updateData },
               { new: true }
             );
-            console.log("Updated user with Google profile data (only missing fields):", updateData);
+            logger.debug("Updated user with Google profile data (only missing fields):", updateData);
           } else {
-            console.log("No updates needed - user profile is complete");
+            logger.debug("No updates needed - user profile is complete");
           }
         }
         return done(null, existingUser, { isNewUser: false });
       }
 
-      console.log("Creating new user from Google profile");
+      logger.debug("Creating new user from Google profile");
 
       // Create new user with Google profile data
       const newUser = new User({
@@ -93,7 +94,7 @@ const googleStrategy = new GoogleStrategy.Strategy(
 
       try {
         const savedUser = await newUser.save();
-        console.log("New user created:", savedUser._id);
+        logger.debug("New user created:", savedUser._id);
         return done(null, savedUser, { isNewUser: true });
       } catch (error) {
         if (error.code === 11000) {
@@ -108,7 +109,7 @@ const googleStrategy = new GoogleStrategy.Strategy(
         throw error;
       }
     } catch (error) {
-      console.error("Error in Google authentication:", error);
+      logger.error("Error in Google authentication:", error);
       return done(error);
     }
   }

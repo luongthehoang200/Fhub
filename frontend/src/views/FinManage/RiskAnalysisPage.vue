@@ -211,9 +211,6 @@ library.add(
 	faSpinner
 );
 
-const apiKey = process.env.VUE_APP_ALPHA_VANTAGE_KEY;
-const apiKeyCrypto = process.env.VUE_APP_COINRANKING_KEY;
-const apiKeyRealEstate = process.env.VUE_APP_REAL_ESTATE_KEY;
 
 export default {
 	name: "RiskAnalysis",

@@ -1,7 +1,8 @@
 import express from 'express';
 import Thread from '../../Database_Schema/social/Thread.js';
 import validateRequest from '../../utils/validation/validateRequest.js';
-import { isAuthenticated, isAdmin, isOwnerOrAdmin, softAuth } from '../../middleware/auth.js';
+import { isAuthenticated, isAdmin, isOwnerOrAdmin, softAuth, isAdminUser } from '../../middleware/auth.js';
+import { logger } from "../../src/lib/logger.js";
 
 const threadRoute = express.Router();
 
@@ -10,7 +11,7 @@ threadRoute.route('/threads/:threadId')
   // GET thread request with a given thread ID
   .get(isAuthenticated, async (req, res) => {
     const threadId = req.params.threadId;
-    console.log('in /threads/:threadId Route (GET) thread with ID:' + JSON.stringify(threadId));
+    logger.debug('in /threads/:threadId Route (GET) thread with ID:' + JSON.stringify(threadId));
     try {
       let thread = await Thread.findOne({ "_id": threadId });
       if (!thread) {
@@ -24,16 +25,16 @@ threadRoute.route('/threads/:threadId')
       
       return res.status(200).json(thread);
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when looking for thread with id: " + threadId + " in database: " + err);
+      return res.status(500).send("Unexpected error occurred when looking for thread with id: " + threadId + " in database: ");
     }
   })
 
   // PUT thread: update a Thread with a given ID
   .put(isAuthenticated, validateRequest(Thread.schema), async (req, res) => {
     const threadId = req.params.threadId;
-    console.log('In /threads Route (PUT) for thread with ID: ' + threadId);
+    logger.debug('In /threads Route (PUT) for thread with ID: ' + threadId);
     if (req.body.userId) {
-      return res.status(501).send("Cannot update User associate with Thread");
+      return res.status(500).send("Cannot update User associate with Thread");
     }
     try {
       // First check if the thread belongs to the user
@@ -50,8 +51,9 @@ threadRoute.route('/threads/:threadId')
       const filter = { "_id": threadId };
       const updatedThread = {};
 
-      for (const key in req.body) {
-        updatedThread[`${key}`] = req.body[key];
+      // Only the title can be edited.
+      if (typeof req.body.title === 'string') {
+        updatedThread.title = req.body.title.slice(0, 200);
       }
 
       const result = await Thread.updateOne(filter, updatedThread, {
@@ -60,14 +62,14 @@ threadRoute.route('/threads/:threadId')
 
       return res.status(200).send({ message: `Thread updated successfully`, updatedThread: result });
     } catch (err) {
-      return res.status(501).send("Error while updating thread" + err);
+      return res.status(500).send("Error while updating thread");
     }
   })
 
   // DELETE: removing a thread with a given id
   .delete(isAuthenticated, async (req, res) => {
     const threadId = req.params.threadId;
-    console.log('In /threads Route (DELETE) for thread with ID: ' + threadId);
+    logger.debug('In /threads Route (DELETE) for thread with ID: ' + threadId);
     try {
       // First check if the thread belongs to the user
       const thread = await Thread.findOne({ "_id": threadId });
@@ -83,7 +85,7 @@ threadRoute.route('/threads/:threadId')
       await Thread.findOneAndDelete({ _id: threadId });
       return res.status(200).send("Deleted successfully thread with Id: " + threadId);
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred while deleting thread with ID: " + threadId + " from the database: " + err);
+      return res.status(500).send("Unexpected error occurred while deleting thread with ID: " + threadId + " from the database: ");
     }
   });
 
@@ -92,17 +94,17 @@ threadRoute.route('/threads')
   .get(isAdmin, async (req, res) => {
     const { userid } = req.query;
     try {
-      console.log("in /threads route (GET) ALL threads from database");
+      logger.debug("in /threads route (GET) ALL threads from database");
       let threads = await Thread.find();
       return res.status(200).json(threads);
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when getting thread in database: " + err);
+      return res.status(500).send("Unexpected error occurred when getting thread in database: ");
     }
   })
 
   // POST: saving a new thread into database
   .post(softAuth, validateRequest(Thread.schema), async (req, res) => {
-    console.log('in /threads Route (POST) new thread to database');
+    logger.debug('in /threads Route (POST) new thread to database');
     
     // For authenticated users, ensure they can only create threads for themselves unless they're an admin
     if (req.user && req.user.accountData && req.user.accountData.priviledge !== 'admin' && req.body.userId && req.body.userId !== req.user._id.toString()) {
@@ -114,7 +116,7 @@ threadRoute.route('/threads')
 
       // If the user is authenticated, use their ID
       if (req.user) {
-        threadBody.userId = req.body.userId || req.user._id;
+        threadBody.userId = (isAdminUser(req.user) && req.body.userId) || req.user._id;
       } else if (req.body.anonymousToken) {
         // For unauthenticated users, use the anonymous token
         threadBody.userId = null;
@@ -128,13 +130,13 @@ threadRoute.route('/threads')
       await thread.save();
       return res.status(200).json(thread);
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when saving thread to database: " + err);
+      return res.status(500).send("Unexpected error occurred when saving thread to database: ");
     }
   })
 
   // DELETE: delete all threads
   .delete(isAdmin, async (req, res) => {
-    console.log('In /threads Route (DELETE) for all threads');
+    logger.debug('In /threads Route (DELETE) for all threads');
     try {
       let threads = await Thread.deleteMany();
       if (!threads) {
@@ -142,7 +144,7 @@ threadRoute.route('/threads')
       }
       return res.status(200).send("All threads deleted successfully");
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when deleting all threads from database: " + err);
+      return res.status(500).send("Unexpected error occurred when deleting all threads from database: ");
     }
   });
 
@@ -150,7 +152,7 @@ threadRoute.route('/threads/u/:userId')
   // GET: get all threads with given userId
   .get(isOwnerOrAdmin, async (req, res) => {
     const userId = req.params.userId;
-    console.log('in /threads/u/:userId Route (GET) thread with userId:' + JSON.stringify(userId));
+    logger.debug('in /threads/u/:userId Route (GET) thread with userId:' + JSON.stringify(userId));
     try {
       let threads = await Thread.find({ "userId": userId });
       if (!threads) {
@@ -158,7 +160,7 @@ threadRoute.route('/threads/u/:userId')
       }
       return res.status(200).json(threads);
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when looking for thread with userId: " + userId + " in database: " + err);
+      return res.status(500).send("Unexpected error occurred when looking for thread with userId: " + userId + " in database: ");
     }
   })
 
@@ -168,7 +170,7 @@ threadRoute.route('/threads/u/:userId')
     if (!userId) {
       return res.status(404).send("Unable to delete thread with userId: " + userId + " due to missing userId");
     }
-    console.log('In /threads/u/:userId Route (DELETE) for thread with userId: ' + userId);
+    logger.debug('In /threads/u/:userId Route (DELETE) for thread with userId: ' + userId);
     try {
       let threads = await Thread.deleteMany({ "userId": userId });
       if (!threads) {
@@ -176,7 +178,7 @@ threadRoute.route('/threads/u/:userId')
       }
       return res.status(200).send("All threads with userId: " + userId + " deleted successfully");
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when deleting thread with userId: " + userId + " in database: " + err);
+      return res.status(500).send("Unexpected error occurred when deleting thread with userId: " + userId + " in database: ");
     }
   });
 

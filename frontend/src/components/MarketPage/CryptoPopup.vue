@@ -30,7 +30,6 @@
 import axios from 'axios';
 import { createChart } from 'lightweight-charts';
 
-const BINANCE_API_KEY = process.env.VUE_APP_BINANCE_API_KEY;
 const DEPLOY_URL = process.env.VUE_APP_DEPLOY_URL;
 
 
@@ -100,7 +99,6 @@ export default {
           url: `https://api.binance.com/api/v3/klines`,
           method: 'GET',
           headers: {
-            'X-MBX-APIKEY': BINANCE_API_KEY,
           },
           params: {
             symbol,

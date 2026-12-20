@@ -83,6 +83,7 @@
             <span class="arrow-down"></span>
           </div>
           <div class="dropdown-content" v-show="activeDropdown === 'finInvest'">
+            <router-link to="/agents">{{ $t("aiAgents") }}</router-link>
             <router-link to="/stock-simulator">{{ $t("simulator") }}</router-link>
             <router-link to="/fund-letter">{{ $t("FundLetter")}}</router-link>
             <router-link to="/market-data-center">{{ $t("riskAnalysis") }}</router-link>

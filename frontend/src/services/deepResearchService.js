@@ -3,25 +3,15 @@
  * 4-Step Process: Classifier → Clarify&Validate → Research Architect → Display
  */
 
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { serverGenAI } from "@/services/serverAI";
+import { API_BASE_URL } from "@/utils/api";
 import axios from 'axios';
 import { io } from "socket.io-client"; // For websocket logging
 import pLimit from "p-limit";
 import {jsonrepair } from 'jsonrepair';
 // import Groq from "groq-sdk";
-const GEMINI_API_KEY = process.env.VUE_APP_GEMINI_API_KEY;
-const API_BASE_URL = process.env.VUE_APP_DEPLOY_URL; //"http://localhost:8888/.netlify/functions/server" 
-
-if (!GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here') {
-  console.warn('⚠️ GEMINI API KEY NOT CONFIGURED! Please set VUE_APP_GEMINI_API_KEY in your environment.');
-}
-
-// const GROQ_API_KEY = process.env.GROQ_API_KEY;
-// if (!GROQ_API_KEY || GROQ_API_KEY === 'your_groq_api_key_here') {
-//   console.warn('⚠️ GROQ API KEY NOT CONFIGURED! Please set VUE_APP_GROQ_API_KEY in your environment.');
-// }
-
-const geminiAI = GEMINI_API_KEY ? new GoogleGenerativeAI(GEMINI_API_KEY) : null;
+// LLM calls go through the backend (/api/llm/chat); no key in the browser.
+const geminiAI = serverGenAI;
 // const groqClient = GROQ_API_KEY ? new Groq({ apiKey: GROQ_API_KEY }) : null;
 
 const CHUNK_PAYLOAD_LIMIT     = 4500;       // soft cap per LLM request (tokens)

@@ -3,14 +3,18 @@ import Chat from "../../Database_Schema/core/Chat.js";
 import validateRequest from "../../utils/validation/validateRequest.js";
 import axios from "axios";
 import dotenv from "dotenv";
-import { BraveSearch } from "@langchain/community/tools/brave_search";
-import { isAuthenticated, isAdmin } from '../../middleware/auth.js';
+import { webSearch } from "../../src/lib/webSearch.js";
+import { isAuthenticated, isAdmin, isOwnerOrAdmin, canAccess } from '../../middleware/auth.js';
+import Thread from "../../Database_Schema/social/Thread.js";
+import { rateLimit } from "../../src/middleware/rateLimit.js";
+import { env } from "../../src/config/env.js";
 import Transaction from "../../Database_Schema/trading/Transaction.js";
 import UserHolding from "../../Database_Schema/finance/UserHolding.js";
 import Portfolio from "../../Database_Schema/finance/Portfolio.js";
 import OpenAI from 'openai';
 import Groq from 'groq-sdk';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { logger } from "../../src/lib/logger.js";
 // import Parser from '@postlight/parser'; // Temporarily disabled due to dependency issues
 // import { YoutubeTranscript } from 'youtube-transcript';
 // import { getVideoId } from '../utils/getVideoId.js';
@@ -18,6 +22,21 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 dotenv.config();
 
 const chatRoute = express.Router();
+
+// A chat belongs to a thread, and a thread belongs to a user. Anonymous threads
+// (userId null) are readable only by admins.
+async function assertThreadAccess(req, threadId) {
+  const thread = await Thread.findById(threadId).select("userId");
+  if (!thread) return { status: 404, message: "Thread not found" };
+  if (!canAccess(req.user, thread.userId)) return { status: 403, message: "Forbidden: not your thread" };
+  return null;
+}
+
+// LLM endpoints cost money per call: cap them per user.
+const llmLimiter = rateLimit({ windowMs: 60_000, max: 20, name: "AI requests" });
+
+// Fields a client may set on a chat message.
+const CHAT_FIELDS = ["prompt", "response", "htmlContent", "sources", "videos", "followUpQuestions"];
 
 // Increase allowed payload size for this router
 chatRoute.use(express.json({ limit: '10mb' }));
@@ -27,22 +46,22 @@ chatRoute.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // + DEEP RESEARCH WORKFLOW SETUP
 // +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-const GEMINI_API_KEY = process.env.VUE_APP_GEMINI_API_KEY;
+const GEMINI_API_KEY = env.geminiKey;
 if (!GEMINI_API_KEY) {
-  console.warn('⚠️ Backend GEMINI_API_KEY not configured. Please set VUE_APP_GEMINI_API_KEY in your .env file');
+  logger.debug('GEMINI_API_KEY not configured; related chat features are disabled');
 }
 const geminiAI = GEMINI_API_KEY ? new GoogleGenerativeAI(GEMINI_API_KEY) : null;
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
+const GROQ_API_KEY = env.groqKey;
 if (!GROQ_API_KEY) {
-  console.warn('⚠️ Backend GROQ_API_KEY not configured. Please set GROQ_API_KEY in your .env file');
+  logger.debug('GROQ_API_KEY not configured; related chat features are disabled');
 }
 
 const groqClient = GROQ_API_KEY ? new Groq({ apiKey: GROQ_API_KEY }) : null;
 
-const SERPER_API_KEY = process.env.VUE_APP_SERPER_API_KEY;
+const SERPER_API_KEY = env.serperKey;
 if (!SERPER_API_KEY) {
-    console.warn('⚠️ Backend SERPER_API_KEY not configured. Please set VUE_APP_SERPER_API_KEY in your .env file');
+    logger.debug('SERPER_API_KEY not configured; related chat features are disabled');
 }
 
 // Simple token approximation function (avoids WebAssembly issues)
@@ -61,7 +80,7 @@ const countTokens = (txt) => approximateTokenCount(txt);
 // +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
 // Agent Route: Searcher
-chatRoute.post('/agents/search', isAuthenticated, async (req, res) => {
+chatRoute.post('/agents/search', isAuthenticated, llmLimiter, async (req, res) => {
     const { query, numLinks = 5 } = req.body;
     if (!query) {
         return res.status(400).json({ error: 'Missing "query" in request body.' });
@@ -82,7 +101,7 @@ chatRoute.post('/agents/search', isAuthenticated, async (req, res) => {
 });
 
 // Agent Route: Scraper (using Postlight Parser)
-chatRoute.post('/agents/scrape', isAuthenticated, async (req, res) => {
+chatRoute.post('/agents/scrape', isAuthenticated, llmLimiter, async (req, res) => {
     const { url } = req.body;
     if (!url) {
         return res.status(400).json({ error: 'Missing "url" in request body.' });
@@ -103,7 +122,7 @@ chatRoute.post('/agents/scrape', isAuthenticated, async (req, res) => {
 });
 
 // Agent Route: Leaf Summarizer
-chatRoute.post('/agents/summarize-leaf', isAuthenticated, async (req, res) => {
+chatRoute.post('/agents/summarize-leaf', isAuthenticated, llmLimiter, async (req, res) => {
   const { contents, goal } = req.body;
   if (!groqClient) return res.status(500).json({ error: 'Backend Groq not initialized.' });
 
@@ -135,7 +154,7 @@ ${contents.join("\n\n")}
     });
     res.json({ summary: chatCompletion.choices[0]?.message?.content });
   } catch (error) {
-    console.error(`[summarize-leaf] Groq API Error:`, error);
+    logger.error(`[summarize-leaf] Groq API Error:`, error);
     res.status(500).json({ error: `Failed to summarize leaf: ${error.message}` });
   }
 });
@@ -145,7 +164,7 @@ ${contents.join("\n\n")}
 
 // Agent Route: Master Report Compiler
 // Agent Route: Master Report Compiler
-chatRoute.post('/agents/compile-report', isAuthenticated, async (req, res) => {
+chatRoute.post('/agents/compile-report', isAuthenticated, llmLimiter, async (req, res) => {
   let { synthesis, researchBrief = {} } = req.body;
   if (!groqClient) return res.status(500).json({ error: 'Backend Groq not initialized.' });
 
@@ -186,7 +205,7 @@ FINAL REPORT:
 `;
 
   try {
-      console.log(`[compile-report] Prompt tokens: ${countTokens(systemPrompt + userPrompt)}`);
+      logger.debug(`[compile-report] Prompt tokens: ${countTokens(systemPrompt + userPrompt)}`);
       const chatCompletion = await groqClient.chat.completions.create({
           messages: [
               { role: "system", content: systemPrompt },
@@ -197,14 +216,14 @@ FINAL REPORT:
 
       return res.json({ report: chatCompletion.choices[0]?.message?.content });
   } catch (error) {
-      console.error(`[compile-report] Groq API Error:`, error);
+      logger.error(`[compile-report] Groq API Error:`, error);
       return res.status(500).json({ error: `Failed to compile report: ${error.message}` });
   }
 });
 
 
 // Agent Route: QA and Fact-Checker
-chatRoute.post('/agents/qa-fact-check',isAuthenticated, async (req, res) => {
+chatRoute.post('/agents/qa-fact-check', isAuthenticated, llmLimiter, async (req, res) => {
     const { report } = req.body;
     // For now, this is a mock QA check. In a real system, this would be more complex.
     const qaResult = {
@@ -224,31 +243,33 @@ chatRoute.post('/agents/qa-fact-check',isAuthenticated, async (req, res) => {
 // GET: Retrieve all chats
 chatRoute.route('/chats')
   .get(isAdmin, async (req, res) => {
-    console.log('in /chats Route (GET) ALL chats from database');
+    logger.debug('in /chats Route (GET) ALL chats from database');
     try {
       let chats = await Chat.find();
       return res.status(200).json(chats);
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when getting chats in database: " + err);
+      return res.status(500).send("Unexpected error occurred when getting chats in database: ");
     }
   })
   // DELETE: delete all chats
   .delete(isAdmin, async (req, res) => {
-    console.log('in /chats Route (DELETE) ALL chats from database');
+    logger.debug('in /chats Route (DELETE) ALL chats from database');
     try {
       let chats = await Chat.deleteMany();
       return res.status(200).send("All chats deleted successfully");
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when deleting chats in database: " + err);
+      return res.status(500).send("Unexpected error occurred when deleting chats in database: ");
     }
   })
   // POST: create a new chat
   .post(isAuthenticated, async (req, res) => {
-    console.log('in /chats Route (POST) new chat to database');
+    logger.debug('in /chats Route (POST) new chat to database');
     if (!req.body.prompt || !req.body.response || !req.body.threadId) {
       return res.status(400).send("Unable to save chat to database due to missing prompt, response, or threadId");
     }
     try {
+      const denied = await assertThreadAccess(req, req.body.threadId);
+      if (denied) return res.status(denied.status).json({ message: denied.message });
       const chatBody = {
         prompt: req.body.prompt,
         response: req.body.response,
@@ -275,7 +296,7 @@ chatRoute.route('/chats')
       await chat.save();
       return res.status(200).json(chat);
     } catch (err) {
-      return res.status(502).send("Unexpected error occurred when saving chat to database: " + err);
+      return res.status(502).send("Unexpected error occurred when saving chat to database: ");
     }
   });
 
@@ -300,20 +321,20 @@ async function generateFollowUpQuestions(responseText) {
       },
       {
         headers: {
-          Authorization: `Bearer ${process.env.VUE_APP_OPENAI_API_KEY}`,
+          Authorization: `Bearer ${env.openaiKey}`,
           "Content-Type": "application/json",
         },
       }
     );
     return JSON.parse(response.data.choices[0].message.content);
   } catch (error) {
-    console.error("Error generating follow-up questions:", error);
+    logger.error("Error generating follow-up questions:", error);
     return [];
   }
 }
 
 // POST: Simple chat endpoint with AI fallback (no auth required for basic chat)
-chatRoute.post("/simple-chat", async (req, res) => {
+chatRoute.post("/simple-chat", isAuthenticated, llmLimiter, async (req, res) => {
   const { messages } = req.body;
   
   if (!messages || !Array.isArray(messages)) {
@@ -333,24 +354,23 @@ chatRoute.post("/simple-chat", async (req, res) => {
         },
         {
           headers: {
-            Authorization: `Bearer ${process.env.VUE_APP_OPENAI_API_KEY}`,
+            Authorization: `Bearer ${env.openaiKey}`,
             "Content-Type": "application/json",
           },
         }
       );
       return res.json({ answer: response.data.choices[0]?.message?.content || "" });
     } catch (openaiError) {
-      console.log("OpenAI failed, trying Gemini:", openaiError.response?.status);
+      logger.debug("OpenAI failed, trying Gemini:", openaiError.response?.status);
       
       // Fallback to Gemini using official SDK
       try {
-        const geminiApiKey = process.env.VUE_APP_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+        const geminiApiKey = env.geminiKey;
         
         if (!geminiApiKey || geminiApiKey === 'mock-gemini-key') {
           throw new Error("Gemini API key not configured or is mock key");
         }
         
-        console.log("Trying Gemini with API key:", geminiApiKey.substring(0, 10) + "...");
         
         const genAI = new GoogleGenerativeAI(geminiApiKey);
         
@@ -359,7 +379,7 @@ chatRoute.post("/simple-chat", async (req, res) => {
         
         for (const modelName of modelsToTry) {
           try {
-            console.log(`Trying Gemini model: ${modelName}`);
+            logger.debug(`Trying Gemini model: ${modelName}`);
             const model = genAI.getGenerativeModel({ model: modelName });
             
             // Format messages for Gemini
@@ -373,21 +393,21 @@ chatRoute.post("/simple-chat", async (req, res) => {
             const response = await result.response;
             const text = response.text();
             
-            console.log(`✅ Gemini succeeded with model: ${modelName}`);
+            logger.debug(`✅ Gemini succeeded with model: ${modelName}`);
             return res.json({ answer: text });
           } catch (modelError) {
-            console.log(`Model ${modelName} failed:`, modelError.message);
+            logger.debug(`Model ${modelName} failed:`, modelError.message);
             // Continue to next model
           }
         }
         
         throw new Error("All Gemini models failed");
       } catch (geminiError) {
-        console.error("All Gemini attempts failed:", geminiError.message);
+        logger.error("All Gemini attempts failed:", geminiError.message);
         
         // Try Groq as final fallback
         try {
-          const groqApiKey = process.env.GROQ_API_KEY;
+          const groqApiKey = env.groqKey;
           
           if (!groqApiKey) {
             throw new Error("Groq API key not configured");
@@ -402,10 +422,10 @@ chatRoute.post("/simple-chat", async (req, res) => {
             max_tokens: 1000,
           });
           
-          console.log("✅ Groq succeeded!");
+          logger.debug("✅ Groq succeeded!");
           return res.json({ answer: groqResponse.choices[0]?.message?.content || "" });
         } catch (groqError) {
-          console.error("All AI services failed. Groq error:", groqError.message);
+          logger.error("All AI services failed. Groq error:", groqError.message);
           return res.status(500).json({ 
             error: "AI service temporarily unavailable. Please try again later." 
           });
@@ -413,7 +433,7 @@ chatRoute.post("/simple-chat", async (req, res) => {
       }
     }
   } catch (error) {
-    console.error("Unexpected error:", error);
+    logger.error("Unexpected error:", error);
     return res.status(500).json({ 
       error: "AI service temporarily unavailable. Please try again later." 
     });
@@ -421,7 +441,7 @@ chatRoute.post("/simple-chat", async (req, res) => {
 });
 
 // POST: Handle OpenAI API request
-chatRoute.post("/query", isAuthenticated, async (req, res) => {
+chatRoute.post("/query", isAuthenticated, llmLimiter, async (req, res) => {
   const {
     prompt,
     returnSources = true,
@@ -429,24 +449,20 @@ chatRoute.post("/query", isAuthenticated, async (req, res) => {
     returnFollowUpQuestions = true,
   } = req.body;
 
-  console.log("Request body:", req.body);
+  logger.debug("Request body:", req.body);
 
   try {
-    console.log("Initializing BraveSearch");
-    const loader = new BraveSearch({
-      apiKey: process.env.VUE_APP_BRAVE_SEARCH_API_KEY,
-    });
-    const docs = await loader.invoke(prompt, { count: numberOfPagesToScan });
-    console.log("BraveSearch returned docs", docs);
+    logger.debug("Initializing BraveSearch");
+    const docs = await webSearch(prompt, { count: Math.min(Number(numberOfPagesToScan) || 4, 10) });
 
-    const normalizedData = JSON.parse(docs)
+    const normalizedData = docs
       .filter((doc) => doc.title && doc.link && !doc.link.includes("brave.com"))
       .slice(0, numberOfPagesToScan)
       .map(({ title, link }) => ({ title, link }));
 
-    console.log("Normalized data:", normalizedData);
+    logger.debug("Normalized data:", normalizedData);
 
-    console.log("Sending request to OpenAI");
+    logger.debug("Sending request to OpenAI");
     const response = await axios.post(
       "https://api.openai.com/v1/chat/completions",
       {
@@ -461,13 +477,13 @@ chatRoute.post("/query", isAuthenticated, async (req, res) => {
       },
       {
         headers: {
-          Authorization: `Bearer ${process.env.VUE_APP_OPENAI_API_KEY}`,
+          Authorization: `Bearer ${env.openaiKey}`,
           "Content-Type": "application/json",
         },
       }
     );
 
-    console.log("Received response from OpenAI:", response.data);
+    logger.debug("Received response from OpenAI:", response.data);
 
     const answer = response.data.choices[0]?.message?.content || "";
     let responseObj = { answer };
@@ -482,17 +498,17 @@ chatRoute.post("/query", isAuthenticated, async (req, res) => {
       responseObj.sources = normalizedData;
     }
 
-    console.log(responseObj);
+    logger.debug(responseObj);
     res.status(200).json(responseObj);
   } catch (err) {
-    console.error("Error in fetching or generating response:", err);
+    logger.error("Error in fetching or generating response:", err);
     res.status(500).send({ error: "Internal Server Error" });
   }
 });
 
 // DEPRECATED - This endpoint is no longer used by the new MECE pipeline.
 // The new granular agent endpoints above should be used instead.
-chatRoute.post('/deep-research', isAuthenticated, async (req, res) => {
+chatRoute.post('/deep-research', isAuthenticated, llmLimiter, async (req, res) => {
     res.status(404).json({ 
         error: "This endpoint is deprecated.",
         message: "Please use the new MECE pipeline orchestration flow initiated from the client, which calls granular agent endpoints like /agents/data-gather."
@@ -512,7 +528,7 @@ async function classifyFinanceRelevance(message) {
             max_tokens: 10
         }, {
             headers: {
-                'Authorization': `Bearer ${process.env.VUE_APP_OPENAI_API_KEY}`,
+                'Authorization': `Bearer ${env.openaiKey}`,
                 'Content-Type': 'application/json'
             }
         });
@@ -526,7 +542,7 @@ async function classifyFinanceRelevance(message) {
         }
         
     } catch (error) {
-        console.error('Classification error:', error);
+        logger.error('Classification error:', error);
         return "PROCEED_TO_STEP_2"; // Default to proceed if error
     }
 }
@@ -555,7 +571,7 @@ Câu hỏi làm rõ:`;
             max_tokens: 100
         }, {
             headers: {
-                'Authorization': `Bearer ${process.env.VUE_APP_OPENAI_API_KEY}`,
+                'Authorization': `Bearer ${env.openaiKey}`,
                 'Content-Type': 'application/json'
             }
         });
@@ -563,7 +579,7 @@ Câu hỏi làm rõ:`;
         return response.data.choices[0].message.content.trim();
         
     } catch (error) {
-        console.error('Clarification error:', error);
+        logger.error('Clarification error:', error);
         const isVietnamese = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(message);
         return isVietnamese 
             ? "Bạn muốn phân tích trong khoảng thời gian nào?"
@@ -574,7 +590,7 @@ Câu hỏi làm rõ:`;
 // PUT: update chat with given chat id
 chatRoute.put("/chats/:chatId", isAuthenticated, validateRequest(Chat.schema), async (req, res) => {
   const chatId = req.params.chatId;
-  console.log('in /chats/:chatId Route (PUT) chat with ID:' + chatId);
+  logger.debug('in /chats/:chatId Route (PUT) chat with ID:' + chatId);
   try {
     // First check if the chat exists
     const existingChat = await Chat.findById(chatId);
@@ -582,17 +598,14 @@ chatRoute.put("/chats/:chatId", isAuthenticated, validateRequest(Chat.schema), a
       return res.status(404).send(`Cannot find chat with chat ID : ${chatId} in database`);
     }
     
-    // We need to check if this chat belongs to a thread owned by the user
-    // Since Chat doesn't have a direct user field, we need to rely on the threadId
-    // This would be more secure if we had a way to verify thread ownership
-    
+    const denied = await assertThreadAccess(req, existingChat.threadId);
+    if (denied) return res.status(denied.status).json({ message: denied.message });
+
     const filter = { "_id": chatId };
     const updatedChat = {};
-    
-    if (req.body) {
-      for (const key in req.body) {
-        updatedChat[key] = req.body[key];
-      }
+    // Only message content can change; threadId and dates cannot be reassigned.
+    for (const key of CHAT_FIELDS) {
+      if (req.body?.[key] !== undefined) updatedChat[key] = req.body[key];
     }
 
     const chat = await Chat.updateOne(filter, updatedChat, {
@@ -609,7 +622,7 @@ chatRoute.put("/chats/:chatId", isAuthenticated, validateRequest(Chat.schema), a
       .status(200)
       .send({ message: `Chat updated successfully`, updatedChat: chat });
   } catch (err) {
-    return res.status(501).send("Internal error e" + err);
+    return res.status(500).json({ message: "Could not update chat" });
   }
 });
 
@@ -617,15 +630,18 @@ chatRoute.put("/chats/:chatId", isAuthenticated, validateRequest(Chat.schema), a
 chatRoute.route('/chats/:chatId')
   .delete(isAuthenticated, async (req, res) => {
     const chatId = req.params.chatId;
-    console.log('in /chats/:chatId Route (DELETE) chat with ID:' + JSON.stringify(chatId));
+    logger.debug('in /chats/:chatId Route (DELETE) chat with ID:' + JSON.stringify(chatId));
     try {
-      let chat = await Chat.findOneAndDelete({ "_id": chatId });
-      if (!chat) {
-        return res.status(404).send("No chat with id: " + JSON.stringify(chatId) + " existed in database");
+      const existing = await Chat.findById(chatId).select("threadId");
+      if (!existing) {
+        return res.status(404).send("Chat not found");
       }
+      const denied = await assertThreadAccess(req, existing.threadId);
+      if (denied) return res.status(denied.status).json({ message: denied.message });
+      await Chat.deleteOne({ _id: chatId });
       return res.status(200).send("Deleted successfully chat with Id: " + chatId);
     } catch (err) {
-      return res.status(500).send("Unexpected error occurred when deleting chat with id: " + chatId + " in database: " + err);
+      return res.status(500).json({ message: "Could not delete chat" });
     }
   });
 
@@ -633,34 +649,38 @@ chatRoute.route('/chats/:chatId')
 chatRoute.route('/chats/t/:threadId')
   .get(isAuthenticated, async (req, res) => {
     const threadId = req.params.threadId;
-    console.log('in /chats/t/:threadId Route (GET) chats with threadId:' + JSON.stringify(threadId));
+    logger.debug('in /chats/t/:threadId Route (GET) chats with threadId:' + JSON.stringify(threadId));
     try {
+      const denied = await assertThreadAccess(req, threadId);
+      if (denied) return res.status(denied.status).json({ message: denied.message });
       let chats = await Chat.find({ "threadId": threadId });
       if (!chats || chats.length === 0) {
         return res.status(404).send("No chats with threadId: " + JSON.stringify(threadId) + " existed in database");
       }
       return res.status(200).json(chats);
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when looking for chats with threadId: " + threadId + " in database: " + err);
+      return res.status(500).send("Unexpected error occurred when looking for chats with threadId: " + threadId + " in database: ");
     }
   })
   // DELETE: delete all chats with given thread id
   .delete(isAuthenticated, async (req, res) => {
     const threadId = req.params.threadId;
-    console.log('in /chats/t/:threadId Route (DELETE) chats with threadId:' + JSON.stringify(threadId));
+    logger.debug('in /chats/t/:threadId Route (DELETE) chats with threadId:' + JSON.stringify(threadId));
     try {
+      const denied = await assertThreadAccess(req, threadId);
+      if (denied) return res.status(denied.status).json({ message: denied.message });
       let chats = await Chat.deleteMany({ "threadId": threadId });
       return res.status(200).send("All chats with threadId: " + threadId + " deleted successfully");
     } catch (err) {
-      return res.status(501).send("Unexpected error occurred when deleting chats with threadId: " + threadId + " in database: " + err);
+      return res.status(500).send("Unexpected error occurred when deleting chats with threadId: " + threadId + " in database: ");
     }
   });
 
 // GET: Analyze User Portfolio
 chatRoute.route("/chats/analyze-portfolio/:userId")
-  .get(async (req, res) => {
+  .get(isOwnerOrAdmin, llmLimiter, async (req, res) => {
     const userId = req.params.userId;
-    console.log('in /analyze-portfolio/:userId Route (POST) analyze portfolio for userId:' + JSON.stringify(userId));
+    logger.debug('in /analyze-portfolio/:userId Route (POST) analyze portfolio for userId:' + JSON.stringify(userId));
     try {
       const userHolding = await UserHolding.find({ userId: userId });
       const userPortfolio = await Portfolio.find({ userId: userId }); 
@@ -674,16 +694,15 @@ chatRoute.route("/chats/analyze-portfolio/:userId")
           totalValue -= transaction.amount; 
         }
       })
-      console.log("Total value of transactions: ", totalValue);
+      logger.debug("Total value of transactions: ", totalValue);
 
       if (userPortfolio.length > 0 && userPortfolio[0].portfolio) {
         userPortfolio[0].portfolio = userPortfolio[0].portfolio.slice(0, 365);
       }
-      console.log("User Holdings: ", userPortfolio[0].portfolio);    
       
 
       const openai = new OpenAI({
-        apiKey: process.env.VUE_APP_OPENAI_API_KEY
+        apiKey: env.openaiKey
       });
       
       
@@ -767,7 +786,7 @@ chatRoute.route("/chats/analyze-portfolio/:userId")
        
         analysis = JSON.parse(response.choices[0].message.content);
       } catch (err) {
-        console.error("Error parsing JSON response:", err);
+        logger.error("Error parsing JSON response:", err);
     
         analysis = {
           stock: "Error parsing analysis. Please try again.",
@@ -785,20 +804,20 @@ chatRoute.route("/chats/analyze-portfolio/:userId")
         },
       });
     } catch (error) {
-      console.error("Error analyzing portfolio:", error);
-      return res.status(500).send("Error analyzing portfolio: " + error.message);
+      logger.error("Error analyzing portfolio:", error);
+      return res.status(500).send("Error analyzing portfolio");
     }
   })
 
 // Meta Research endpoint with Gemini integration
-chatRoute.post('/meta-research', isAuthenticated, async (req, res) => {
+chatRoute.post('/meta-research', isAuthenticated, llmLimiter, async (req, res) => {
   try {
     const { researchBrief } = req.body;
     
-    console.log('Meta research request:', researchBrief);
+    logger.debug('Meta research request:', researchBrief);
     
     // Initialize Gemini AI
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const genAI = new GoogleGenerativeAI(env.geminiKey);
     const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
     
     // Generate sophisticated meta-prompt
@@ -842,7 +861,7 @@ ${text}
     });
 
   } catch (error) {
-    console.error('Meta research error:', error);
+    logger.error('Meta research error:', error);
     res.status(500).json({
       success: false,
       error: error.message,

@@ -1,8 +1,9 @@
+import mongoose from "mongoose";
 import express from "express";
 import User from "../../Database_Schema/core/User.js";
-import mongoose from "mongoose";
 import FinCoinTransaction from "../../Database_Schema/finance/FinCoinTransaction.js";
 import { isAuthenticated } from "../../middleware/auth.js";
+import { logger } from "../../src/lib/logger.js";
 
 const finCoinRouter = express.Router();
 
@@ -16,132 +17,80 @@ finCoinRouter.get("/balance", isAuthenticated, async (req, res) => {
 
     return res.json({ balance: user.fincoin_balance });
   } catch (error) {
-    console.error("Error fetching FinCoin balance:", error);
+    logger.error("Error fetching FinCoin balance:", error);
     return res.status(500).json({ message: "Server error" });
   }
 });
 
-// Add FinCoins to user's balance
+// Rewards are defined on the server. The client only says which reward it is
+// claiming; it can no longer choose the amount (it used to send any number).
+export const REWARDS = {
+  daily_login: {
+    amount: 5,
+    description: "Daily login reward",
+    // One claim per UTC day.
+    key: () => `daily_login:${new Date().toISOString().slice(0, 10)}`,
+  },
+};
+
 finCoinRouter.post("/earn", isAuthenticated, async (req, res) => {
-  const { amount, source, source_id, description } = req.body;
-
-  if (!amount || !source) {
-    return res.status(400).json({ message: "Amount and source are required" });
+  const reward = REWARDS[req.body?.source];
+  if (!reward) {
+    return res.status(400).json({ message: "This reward cannot be claimed from the client" });
   }
-
   try {
-    // Start a session for transaction
-    const session = await mongoose.startSession();
-    session.startTransaction();
-
-    try {
-      // Create transaction record
-      const transaction = new FinCoinTransaction({
-        user_id: req.user.id,
-        amount,
-        transaction_type: "earn",
-        source,
-        source_id: source_id || null,
-        description: description || "",
-      });
-
-      await transaction.save({ session });
-
-      // Update user's balance
-      const user = await User.findByIdAndUpdate(
-        req.user.id,
-        { $inc: { fincoin_balance: amount } },
-        { new: true, session }
-      ).select("fincoin_balance");
-
-      if (!user) {
-        await session.abortTransaction();
-        session.endSession();
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      await session.commitTransaction();
-      session.endSession();
-
-      return res.json({
-        transaction: transaction,
-        new_balance: user.fincoin_balance,
-      });
-    } catch (error) {
-      await session.abortTransaction();
-      session.endSession();
-      throw error;
-    }
+    const transaction = await FinCoinTransaction.create({
+      user_id: req.user._id,
+      amount: reward.amount,
+      transaction_type: "earn",
+      source: req.body.source,
+      description: reward.description,
+      idempotency_key: reward.key(),
+    });
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      { $inc: { fincoin_balance: reward.amount } },
+      { new: true }
+    ).select("fincoin_balance");
+    return res.json({ transaction, new_balance: user.fincoin_balance });
   } catch (error) {
-    console.error("Error adding FinCoins:", error);
+    if (error?.code === 11000) {
+      const user = await User.findById(req.user._id).select("fincoin_balance");
+      return res.status(409).json({ message: "Reward already claimed", new_balance: user?.fincoin_balance ?? 0 });
+    }
+    logger.error("Error adding FinCoins:", error.message);
     return res.status(500).json({ message: "Server error" });
   }
 });
 
-// Spend FinCoins from user's balance
 finCoinRouter.post("/spend", isAuthenticated, async (req, res) => {
-  const { amount, source, source_id, description } = req.body;
-
-  if (!amount || !source) {
-    return res.status(400).json({ message: "Amount and source are required" });
+  const amount = Number(req.body?.amount);
+  const { source, source_id, description } = req.body || {};
+  if (!Number.isInteger(amount) || amount <= 0 || amount > 1_000_000 || !source) {
+    return res.status(400).json({ message: "A positive whole amount and a source are required" });
   }
-
   try {
-    // Start a session for transaction
-    const session = await mongoose.startSession();
-    session.startTransaction();
-
-    try {
-      // Check if user has enough balance
-      const user = await User.findById(req.user.id).select("fincoin_balance");
-
-      if (!user) {
-        await session.abortTransaction();
-        session.endSession();
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      if (user.fincoin_balance < amount) {
-        await session.abortTransaction();
-        session.endSession();
-        return res
-          .status(400)
-          .json({ message: "Insufficient FinCoin balance" });
-      }
-
-      // Create transaction record
-      const transaction = new FinCoinTransaction({
-        user_id: req.user.id,
-        amount,
-        transaction_type: "spend",
-        source,
-        source_id: source_id || null,
-        description: description || "",
-      });
-
-      await transaction.save({ session });
-
-      // Update user's balance
-      const updatedUser = await User.findByIdAndUpdate(
-        req.user.id,
-        { $inc: { fincoin_balance: -amount } },
-        { new: true, session }
-      ).select("fincoin_balance");
-
-      await session.commitTransaction();
-      session.endSession();
-
-      return res.json({
-        transaction: transaction,
-        new_balance: updatedUser.fincoin_balance,
-      });
-    } catch (error) {
-      await session.abortTransaction();
-      session.endSession();
-      throw error;
+    // Atomic: only succeeds when the balance covers the amount, so two parallel
+    // requests cannot both spend the same coins.
+    const user = await User.findOneAndUpdate(
+      { _id: req.user._id, fincoin_balance: { $gte: amount } },
+      { $inc: { fincoin_balance: -amount } },
+      { new: true }
+    ).select("fincoin_balance");
+    if (!user) {
+      return res.status(400).json({ message: "Insufficient FinCoin balance" });
     }
+    const transaction = await FinCoinTransaction.create({
+      user_id: req.user._id,
+      amount,
+      transaction_type: "spend",
+      source,
+      source_id: source_id || null,
+      description: typeof description === "string" ? description.slice(0, 200) : "",
+    });
+    return res.json({ transaction, new_balance: user.fincoin_balance });
   } catch (error) {
-    console.error("Error spending FinCoins:", error);
+    logger.error("Error spending FinCoins:", error.message);
     return res.status(500).json({ message: "Server error" });
   }
 });
@@ -155,7 +104,7 @@ finCoinRouter.get("/transactions", isAuthenticated, async (req, res) => {
 
     return res.json(transactions);
   } catch (error) {
-    console.error("Error fetching FinCoin transactions:", error);
+    logger.error("Error fetching FinCoin transactions:", error);
     return res.status(500).json({ message: "Server error" });
   }
 });
@@ -289,7 +238,7 @@ finCoinRouter.get("/leaderboard", async (req, res) => {
               $match: {
                 ...dateFilter,
                 transaction_type: "earn",
-                user_id: mongoose.Types.ObjectId(userId),
+                user_id: new mongoose.Types.ObjectId(String(userId)),
               },
             },
             {
@@ -341,7 +290,7 @@ finCoinRouter.get("/leaderboard", async (req, res) => {
       currentUserRank,
     });
   } catch (error) {
-    console.error("Error fetching FinCoin leaderboard:", error);
+    logger.error("Error fetching FinCoin leaderboard:", error);
     return res.status(500).json({ message: "Server error" });
   }
 });

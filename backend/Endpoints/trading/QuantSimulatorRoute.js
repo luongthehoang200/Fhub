@@ -7,6 +7,7 @@ import express from 'express';
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
+import { logger } from "../../src/lib/logger.js";
 
 const quantSimulatorRoute = express.Router();
 
@@ -39,7 +40,7 @@ const startSimulation = () => {
         // Capture stdout
         simulatorProcess.stdout.on('data', (data) => {
             const output = data.toString().trim();
-            console.log('Simulator Output:', output);
+            logger.debug('Simulator Output:', output);
 
             // Parse and store relevant simulation data
             try {
@@ -68,25 +69,25 @@ const startSimulation = () => {
                     // Not a JSON output, ignore
                 }
             } catch (parseError) {
-                console.error('Parsing error:', parseError);
+                logger.error('Parsing error:', parseError);
             }
         });
 
         // Capture stderr
         simulatorProcess.stderr.on('data', (data) => {
-            console.error(`Simulator Error: ${data}`);
+            logger.error(`Simulator Error: ${data}`);
         });
 
         // Handle process completion
         simulatorProcess.on('close', (code) => {
-            console.log(`Simulation process exited with code ${code}`);
+            logger.debug(`Simulation process exited with code ${code}`);
             simulationData.isRunning = false;
             resolve();
         });
 
         // Handle process error
         simulatorProcess.on('error', (err) => {
-            console.error('Failed to start simulation process:', err);
+            logger.error('Failed to start simulation process:', err);
             simulationData.isRunning = false;
             reject(err);
         });

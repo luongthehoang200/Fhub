@@ -39,6 +39,7 @@
     </div>
 </template>
 <script>
+import { VENDOR_RELAY } from "@/services/vendorApi";
 import axios from 'axios';
 import { ref } from 'vue';
 import Pagination from './Pagination.vue';
@@ -52,7 +53,6 @@ export default {
     },
     data() {
         return {
-            stockApiKey : process.env.VUE_APP_STOCK_API_KEY,
             startDate: new Date("2024-02-01"),
             endDate: new Date(),
             minDate: new Date("2024-02-01"),
@@ -118,7 +118,7 @@ export default {
                 const send = this.selected;
                 const endDate =  this.formattedDate(this.endDate);
                 const startDate =  this.formattedDate(this.startDate);
-                const responses = await axios.get(`https://api.stockdata.org/v1/data/eod?symbols=${this.selected}&api_token=${this.stockApiKey}&date_from=${startDate}&date_to=${endDate}`);
+                const responses = await axios.get(`${VENDOR_RELAY}/stockdata/data/eod?symbols=${this.selected}&date_from=${startDate}&date_to=${endDate}`);
                 // console.log("from DisplayStock Page:", responses.data.data);
                 this.stockList = responses.data.data;
                 for(let stock of this.stockList){
