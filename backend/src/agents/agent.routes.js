@@ -193,6 +193,21 @@ router.post(
   })
 );
 
+// --- Audit log (proposals, decisions, fills) ---------------------------------
+const auditQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  runId: z.string().max(120).optional(),
+});
+router.get(
+  "/audit",
+  validate(auditQuery, "query"),
+  asyncHandler(async (req, res) => {
+    const { limit, runId } = req.validatedQuery;
+    const filter = { userId: req.user._id, ...(runId && { runId }) };
+    res.json(await AuditLog.find(filter).sort({ createdAt: -1 }).limit(limit).select("-__v -userId").lean());
+  })
+);
+
 // --- History -----------------------------------------------------------------
 router.get(
   "/runs",

@@ -96,6 +96,18 @@
           <template v-if="portfolio.proposal">
             <h3>Proposal</h3>
             <div class="answer-body" v-html="renderAnswer(portfolio.proposal.summary)"></div>
+            <table v-if="portfolio.proposal.plan" class="weights">
+              <thead><tr><th>Symbol</th><th>Weight now</th><th>After plan</th><th>Target</th></tr></thead>
+              <tbody>
+                <tr v-for="sym in Object.keys(portfolio.proposal.plan.after)" :key="sym">
+                  <td>{{ sym }}</td>
+                  <td>{{ pct(portfolio.proposal.plan.before[sym]) }}</td>
+                  <td>{{ pct(portfolio.proposal.plan.after[sym]) }}</td>
+                  <td>{{ portfolio.proposal.targets?.[sym] != null ? pct(portfolio.proposal.targets[sym]) : "—" }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="portfolio.proposal.plan" class="limits">Orders computed in code from the target weights; cash after: {{ money(portfolio.proposal.plan.cashAfter) }}.</p>
           </template>
 
           <div v-if="portfolio.approval" class="approval">
@@ -185,6 +197,23 @@
       <p v-if="mcpError" class="notice error">{{ mcpError }}</p>
     </section>
 
+    <!-- AUDIT -------------------------------------------------------------------->
+    <section v-show="tab === 'audit'" class="panel">
+      <p class="subtitle">Every proposal, decision and fill made by the portfolio agent, newest first.</p>
+      <table v-if="audit.length" class="tokens">
+        <thead><tr><th>When</th><th>Event</th><th>Details</th><th>Run</th></tr></thead>
+        <tbody>
+          <tr v-for="e in audit" :key="e._id">
+            <td>{{ new Date(e.createdAt).toLocaleString() }}</td>
+            <td><span class="badge" :class="auditClass(e.kind)">{{ e.kind }}</span></td>
+            <td class="reason">{{ auditDetail(e) }}</td>
+            <td><code>{{ (e.runId || "").slice(-8) }}</code></td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else>No agent activity yet.</p>
+    </section>
+
     <!-- HISTORY ------------------------------------------------------------------>
     <section v-show="tab === 'history'" class="panel">
       <table v-if="runs.length" class="tokens">
@@ -227,6 +256,7 @@ export default {
         { id: "portfolio", label: "Portfolio agent", icon: "fa-solid fa-scale-balanced" },
         { id: "mcp", label: "MCP access", icon: "fa-solid fa-plug" },
         { id: "history", label: "History", icon: "fa-solid fa-clock-rotate-left" },
+        { id: "audit", label: "Audit log", icon: "fa-solid fa-list-check" },
       ],
       examples: ["What is Apple's P/E right now?", "Compare MSFT and GOOGL over the last year: return, volatility, max drawdown"],
       llm: null,
@@ -240,6 +270,7 @@ export default {
       newToken: "",
       mcpError: "",
       runs: [],
+      audit: [],
       highlighted: null,
       controller: null,
     };
@@ -267,6 +298,7 @@ export default {
     tab(t) {
       if (t === "mcp") this.loadTokens();
       if (t === "history") this.loadRuns();
+      if (t === "audit") this.loadAudit();
     },
   },
   async mounted() {
@@ -281,6 +313,29 @@ export default {
   },
   methods: {
     renderAnswer,
+    pct(v) {
+      return Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : "—";
+    },
+    auditClass(kind) {
+      return { approval: "ok", fill: "ok", rejection: "warn", guardrail_block: "warn" }[kind] || "muted";
+    },
+    auditDetail(e) {
+      const d = e.detail || {};
+      const orders = (list) => (list || []).map((o) => `${o.side} ${o.quantity} ${o.symbol}`).join(", ");
+      if (e.kind === "proposal") return `${orders(d.orders) || "no orders"}${d.summary ? ` — ${d.summary.slice(0, 140)}` : ""}`;
+      if (e.kind === "approval") return d.orders ? `approved edited orders: ${orders(d.orders)}` : "approved as proposed";
+      if (e.kind === "rejection") return d.note ? `rejected: ${d.note}` : "rejected";
+      if (e.kind === "guardrail_block") return `blocked ${d.side} ${d.quantity} ${d.symbol}: ${(d.reasons || []).join("; ")}`;
+      if (e.kind === "fill") return `${d.side} ${d.quantity} ${d.symbol} at ${this.money(d.price)}${d.priceSource ? ` (${d.priceSource})` : ""}`;
+      return JSON.stringify(d).slice(0, 160);
+    },
+    async loadAudit() {
+      try {
+        this.audit = await agentApi.audit({ limit: 100 });
+      } catch {
+        this.audit = [];
+      }
+    },
     money(v) {
       return Number.isFinite(v) ? v.toLocaleString(undefined, { style: "currency", currency: "USD" }) : "—";
     },
@@ -472,6 +527,7 @@ td.reason { color: #57606a; max-width: 320px; }
 .blocked { background: #fff1f0; border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: 0.85rem; }
 .blocked h4 { margin: 0 0 4px; }
 .limits { color: #57606a; font-size: 0.82rem; }
+.weights { max-width: 520px; }
 .notice { padding: 10px 14px; border-radius: 8px; margin-top: 12px; }
 .notice.error { background: #fff1f0; color: #a40e26; }
 .notice.warn { background: #fff8c5; color: #7d4e00; }
