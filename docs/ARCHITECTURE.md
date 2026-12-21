@@ -21,7 +21,7 @@ tools never take a `userId` argument, so a model cannot ask for another user's d
 | Access | Tools | Who gets them |
 | --- | --- | --- |
 | public | quotes, history, fundamentals, news, symbol search, backtest, risk, filings | everyone |
-| user | portfolio, goals, transactions | a signed-in user or a `read` token |
+| user | portfolio, goals, transactions, rebalance planning | a signed-in user or a `read` token |
 | write | `place_paper_order` | only a token with the `trade` scope. In-app agents never get it: trades go through the approval step |
 
 Text written by third parties (news, filings) comes back wrapped as
@@ -71,6 +71,13 @@ calls and verification results.
 - `guard` runs `modules/paper/guardrails.js`: maximum order value, maximum position
   weight, maximum orders per batch, enough cash or shares, and a valid server-side
   price. Symbols not yet held are priced with a fresh quote.
+- For allocation requests the model returns target weights instead of orders, and
+  `quant/rebalance.js` computes the orders: sells first, buys limited by cash, whole
+  shares. The model chooses the intent and code does the arithmetic. The same
+  planner is available to MCP clients as `plan_rebalance`.
+- The guard checks orders **in sequence**, applying each allowed order to a copy of
+  the account. A buy paid for by an earlier sell in the same batch is therefore
+  judged the way it will execute.
 - `approve` calls `interrupt()`. The graph state is checkpointed (MongoDB in
   production) and the HTTP request ends. The user's decision arrives later on
   another request (`POST /api/agents/portfolio/:threadId/decision`) and resumes the
@@ -92,13 +99,28 @@ calls and verification results.
 - Old components that called vendors directly now go through a **key-holding relay**
   (`relay.js`): an allowlist of hosts, GET only, client-supplied key parameters dropped.
 
-## 5. Money math
+## 5. Stored data that saves vendor calls
+
+- **Daily bars:** `jobs/syncBars.js` refreshes the last 30 days for the default
+  watchlist plus every symbol held in a paper portfolio. It runs as a Render cron job
+  on weekdays after the US close. Agent runs and backtests then read MongoDB.
+- **Filing passages:** each filing is fetched and chunked once and saved
+  (`modules/filings/filingChunk.model.js`). A chunk's embedding is computed the
+  first time it becomes a search candidate, then reused, so embedding cost grows
+  with the passages actually searched, not with filing size.
+- **Retrieval eval:** `evals/retrieval.js` scores section-level recall@1, recall@3
+  and MRR on a synthetic 10-K with labelled questions. The BM25 baseline (about 69%
+  recall@1, 94% recall@3) misses paraphrases such as "import duties" for "tariffs",
+  which is what the embedding stage is there to fix. A test keeps that baseline from
+  getting worse.
+
+## 6. Money math
 
 Backtests and paper fills use `bignumber.js`. A 30% take-profit triggers at exactly
 130, not at 129.99999999. Tests check results against figures worked out by hand
 (`tests/quant.test.js`).
 
-## 6. Security model
+## 7. Security model
 
 | Threat | Mitigation |
 | --- | --- |
@@ -113,7 +135,7 @@ Backtests and paper fills use `bignumber.js`. A 30% take-profit triggers at exac
 | Runaway agent cost | Per-user daily token budget, rate limits, bounded tool loops and revision counts, recursion limit. |
 | Prompt injection | Third-party text marked untrusted; write tools withheld from agents; trades need human approval and guardrails in code. |
 
-## 7. Testing strategy
+## 8. Testing strategy
 
 - **Deterministic agent tests.** `tests/helpers/fakes.js` provides `ScriptedChatModel`,
   a LangChain chat model driven by a script, and a fixed market gateway. Graph tests
@@ -124,10 +146,11 @@ Backtests and paper fills use `bignumber.js`. A 30% take-profit triggers at exac
 - **Evals** (`backend/evals/`) measure what unit tests can't: whether a real model
   chooses the right tools, stays grounded and ignores injected instructions.
 
-## 8. Deployment notes
+## 9. Deployment notes
 
 - Agent runs stream for 10–60 seconds, so deploy the API as a long-running Node
-  server (`npm start`). The Netlify function adapter serves the REST API only.
+  server (`npm start`, defined in `render.yaml`). The Netlify function adapter serves
+  the REST API only. See [DEPLOY.md](DEPLOY.md).
 - LangGraph checkpoints use the same MongoDB connection
   (`@langchain/langgraph-checkpoint-mongodb`), so any server instance can resume a
   paused run.

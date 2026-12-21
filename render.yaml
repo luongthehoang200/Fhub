@@ -1,0 +1,69 @@
+# Render Blueprint: the Fhub API and the nightly price-sync job.
+# Render dashboard -> New -> Blueprint -> pick this repo. Values marked
+# sync: false are asked for when the Blueprint is created.
+# The Vue frontend is deployed separately on Netlify (netlify.toml).
+
+envVarGroups:
+  - name: fhub-shared
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_URI
+        sync: false
+      # LLM: set at least one
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      # Market data: Finnhub is enough to start; the others are fallbacks
+      - key: FINNHUB_API_KEY
+        sync: false
+      - key: POLYGON_API_KEY
+        sync: false
+      - key: ALPHA_VANTAGE_API_KEY
+        sync: false
+
+services:
+  - type: web
+    name: fhub-api
+    runtime: node
+    plan: starter # the free plan sleeps after 15 idle minutes
+    branch: main
+    buildCommand: npm ci --ignore-scripts --legacy-peer-deps
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - fromGroup: fhub-shared
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true # 32 random bytes, base64
+      - key: FRONTEND_URL
+        sync: false # e.g. https://finbud.net
+      - key: CLIENT_ORIGINS
+        sync: false # e.g. https://finbud.net,https://www.finbud.net
+      - key: SEC_USER_AGENT
+        sync: false # "Fhub admin@your-domain.com" (required by SEC EDGAR)
+      - key: SERPER_API_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false # https://api.finbud.net/auth/google/callback
+
+  - type: cron
+    name: fhub-sync-bars
+    runtime: node
+    plan: starter
+    branch: main
+    schedule: "30 22 * * 1-5" # 22:30 UTC on weekdays, after the US close
+    buildCommand: npm ci --ignore-scripts --legacy-peer-deps
+    startCommand: npm run jobs:sync-bars
+    envVars:
+      - fromGroup: fhub-shared
