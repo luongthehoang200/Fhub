@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { runBacktest, compareWithBuyAndHold } from "../quant/backtest.js";
 import { summarize, correlationMatrix } from "../quant/metrics.js";
+import { planRebalance } from "../quant/rebalance.js";
 import { getPortfolioSnapshot, getGoals, getRecentTransactions } from "../modules/portfolio/portfolio.service.js";
 import { searchFilings, listFilings } from "../modules/filings/filings.service.js";
 import { executePaperOrder } from "../modules/paper/paperTrading.js";
@@ -213,6 +214,27 @@ export function buildTools(ctx) {
       access: "user",
       inputSchema: { limit: z.number().int().min(1).max(200).default(50) },
       handler: async ({ limit }) => getRecentTransactions(userId, limit),
+    },
+    {
+      name: "plan_rebalance",
+      title: "Plan a rebalance",
+      description:
+        "Computes the paper orders that move the current user's portfolio toward target weights (fractions of total value, " +
+        "summing to at most 1; the rest stays cash). Sells first, buys limited by cash, whole shares. Does not place orders.",
+      access: "user",
+      inputSchema: {
+        targets: z.record(z.string().max(15), z.number().min(0).max(1)).describe('e.g. {"SPY":0.6,"BND":0.3}'),
+        sellUnlisted: z.boolean().default(false).describe("Also sell holdings not listed in targets"),
+      },
+      handler: async ({ targets, sellUnlisted }) => {
+        const snap = await getPortfolioSnapshot(userId, gateway);
+        const prices = { ...snap.prices };
+        for (const sym of Object.keys(targets).map((x) => x.toUpperCase())) {
+          if (prices[sym] == null) prices[sym] = (await gateway.quote(sym)).data.price;
+        }
+        const positions = Object.fromEntries(snap.positions.map((p) => [p.symbol, { quantity: p.quantity }]));
+        return { totalValue: snap.totalValue, ...planRebalance({ cash: snap.cash, positions, prices, targets, sellUnlisted }) };
+      },
     },
     {
       name: "place_paper_order",

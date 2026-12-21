@@ -4,6 +4,7 @@ import { SystemMessage, HumanMessage } from "@langchain/core/messages";
 import { invokeJson, toolOutputText } from "../shared/text.js";
 import { tokensOf } from "../../modules/llm/budget.js";
 import { checkOrder, checkBatch, DEFAULT_LIMITS } from "../../modules/paper/guardrails.js";
+import { planRebalance } from "../../quant/rebalance.js";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
@@ -27,7 +28,12 @@ const OrderSchema = z.object({
   quantity: z.number().positive().max(1e6),
   reason: z.string().max(400).default(""),
 });
-const ProposalSchema = z.object({ summary: z.string().max(3000), orders: z.array(OrderSchema).max(10) });
+const ProposalSchema = z.object({
+  summary: z.string().max(3000),
+  orders: z.array(OrderSchema).max(10).default([]),
+  // For allocation requests the model gives target weights; code computes the orders.
+  targets: z.record(z.string().trim().toUpperCase().max(15), z.number().min(0).max(1)).optional(),
+});
 export const DecisionSchema = z.object({
   action: z.enum(["approve", "reject"]),
   orders: z.array(OrderSchema).max(10).optional(), // optional edited orders
@@ -39,7 +45,9 @@ You get the account snapshot, the user's goals, and risk statistics computed in 
 Propose at most {maxOrders} orders that follow the user's instruction, or none if nothing should change.
 Keep each order under \${maxOrderValue} and any single position under {maxPositionPct}% of the portfolio.
 Only use symbols already held, or widely known large ETFs (e.g. SPY, VTI, BND) for diversification.
-Reply with JSON only: {"summary":"plain-English reasoning citing the statistics","orders":[{"symbol":"AAPL","side":"sell","quantity":2,"reason":"..."}]}`;
+Reply with JSON only: {"summary":"plain-English reasoning citing the statistics","orders":[{"symbol":"AAPL","side":"sell","quantity":2,"reason":"..."}]}
+If the user asks for an allocation or a rebalance (e.g. "60% SPY, 40% BND"), do not compute share counts yourself:
+reply {"summary":"...","targets":{"SPY":0.6,"BND":0.4}} with weights as fractions of total value, and the server computes the orders.`;
 
 /**
  * Proposes paper trades and PAUSES for a human decision before executing.
@@ -56,6 +64,24 @@ export function buildPortfolioGraph({ tools, getModel, executeOrder, audit = asy
   };
   const callJson = async (name, args, config) => JSON.parse(toolOutputText(await tool(name).invoke(args, { signal: config?.signal })));
   const emit = (config, e) => config?.writer?.(e);
+
+  // Prices for symbols not in the snapshot (e.g. a new ETF), from a fresh quote.
+  async function withPrices(prices, symbols, config) {
+    const out = { ...prices };
+    const quoteTool = tools.find((x) => x.name === "get_quote");
+    if (!quoteTool) return out;
+    await Promise.all(
+      [...new Set(symbols)].filter((sym) => out[sym] == null).map(async (sym) => {
+        try {
+          const q = JSON.parse(toolOutputText(await quoteTool.invoke({ symbol: sym }, { signal: config?.signal })));
+          if (Number.isFinite(q?.data?.price)) out[sym] = q.data.price;
+        } catch {
+          // left unpriced: guardrails block orders without a price
+        }
+      })
+    );
+    return out;
+  }
 
   async function load(state, config) {
     emit(config, { type: "step", node: "load", status: "start" });
@@ -93,30 +119,28 @@ export function buildPortfolioGraph({ tools, getModel, executeOrder, audit = asy
       { summary: "I could not produce a valid proposal.", orders: [] },
       { signal: config?.signal }
     );
-    await audit("proposal", value);
-    emit(config, { type: "proposal", ...value });
-    return { proposal: value, tokens: tokensOf(message) };
+    let proposal = value;
+    if (value.targets && Object.keys(value.targets).length) {
+      const s = state.snapshot;
+      const prices = await withPrices(s.prices, Object.keys(value.targets), config);
+      const plan = planRebalance({
+        cash: s.cash,
+        positions: Object.fromEntries(s.positions.map((p) => [p.symbol, { quantity: p.quantity }])),
+        prices,
+        targets: value.targets,
+      });
+      proposal = { ...value, orders: plan.orders.map(({ symbol, side, quantity, reason }) => ({ symbol, side, quantity, reason })), plan: { before: plan.before, after: plan.after, cashAfter: plan.cashAfter } };
+    }
+    await audit("proposal", proposal);
+    emit(config, { type: "proposal", ...proposal });
+    return { proposal, tokens: tokensOf(message) };
   }
 
   // Code, not the model, decides which proposed orders are allowed. Symbols
   // not held yet (e.g. a diversifying ETF) are priced with a fresh quote.
   async function guard(state, config) {
     const s = state.snapshot;
-    const prices = { ...s.prices };
-    const missing = [...new Set(state.proposal.orders.map((o) => o.symbol))].filter((sym) => prices[sym] == null);
-    const quoteTool = tools.find((x) => x.name === "get_quote");
-    if (quoteTool) {
-      await Promise.all(
-        missing.map(async (sym) => {
-          try {
-            const q = JSON.parse(toolOutputText(await quoteTool.invoke({ symbol: sym }, { signal: config?.signal })));
-            if (Number.isFinite(q?.data?.price)) prices[sym] = q.data.price;
-          } catch {
-            // left unpriced: checkOrder blocks orders without a price
-          }
-        })
-      );
-    }
+    const prices = await withPrices(s.prices, state.proposal.orders.map((o) => o.symbol), config);
     const account = {
       cash: s.cash,
       positions: Object.fromEntries(s.positions.map((p) => [p.symbol, { quantity: p.quantity }])),
@@ -125,11 +149,20 @@ export function buildPortfolioGraph({ tools, getModel, executeOrder, audit = asy
     const batchProblems = checkBatch(state.proposal.orders, limits);
     const allowed = [];
     const blocked = [];
+    // Orders run in sequence at execution time (sells first in a rebalance), so
+    // each order is checked against the account as the previous ones leave it.
     for (const order of state.proposal.orders) {
       const price = prices[order.symbol];
       const reasons = [...batchProblems, ...checkOrder({ ...order, price }, account, limits)];
-      if (reasons.length) blocked.push({ order, reasons });
-      else allowed.push({ ...order, estPrice: price });
+      if (reasons.length) {
+        blocked.push({ order, reasons });
+        continue;
+      }
+      allowed.push({ ...order, estPrice: price });
+      const value = order.quantity * price;
+      const held = account.positions[order.symbol]?.quantity || 0;
+      account.cash += order.side === "sell" ? value : -value;
+      account.positions[order.symbol] = { quantity: held + (order.side === "sell" ? -order.quantity : order.quantity) };
     }
     return { checked: { allowed, blocked }, status: allowed.length ? "awaiting_approval" : "nothing_to_do" };
   }
