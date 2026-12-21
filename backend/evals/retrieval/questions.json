@@ -1,0 +1,18 @@
+[
+  { "q": "Which supplier risks could stop the company from shipping products?", "section": "Item 1A" },
+  { "q": "How could import duties affect costs?", "section": "Item 1A" },
+  { "q": "Is the company being sued over patents?", "section": "Item 3" },
+  { "q": "How much did revenue grow and why?", "section": "Item 7" },
+  { "q": "What were gross margins this year?", "section": "Item 7" },
+  { "q": "How much cash and debt does the company have?", "section": "Item 7" },
+  { "q": "How exposed is the company to currency exchange rates?", "section": "Item 7A" },
+  { "q": "What happens to interest income if rates change?", "section": "Item 7A" },
+  { "q": "Does the company buy back shares or pay a dividend?", "section": "Item 5" },
+  { "q": "Where is the headquarters and what offices does it lease?", "section": "Item 2" },
+  { "q": "How does the company protect user health data from hackers?", "section": "Item 1C" },
+  { "q": "What share of sales comes from the biggest customer?", "section": "Item 1" },
+  { "q": "How many employees work in research and development?", "section": "Item 1" },
+  { "q": "Do medical device regulations pose a risk to launches?", "section": "Item 1A" },
+  { "q": "What capital spending is planned for next year?", "section": "Item 7" },
+  { "q": "Was the battery-life advertising lawsuit resolved?", "section": "Item 3" }
+]
