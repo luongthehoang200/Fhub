@@ -19,7 +19,9 @@
     "test:backend": "vitest run --config backend/vitest.config.js",
     "dev:api": "node --watch backend/src/server.js",
     "mcp": "node backend/src/mcp/stdio.js",
-    "evals": "node backend/evals/run.js"
+    "evals": "node backend/evals/run.js",
+    "jobs:sync-bars": "node backend/src/jobs/syncBars.js",
+    "evals:retrieval": "node backend/evals/retrieval.js"
   },
   "dependencies": {
     "@canvasjs/charts": "^3.10.0",

@@ -73,14 +73,17 @@ export function createMarketGateway({ providers, cache = createMemoryCache(), br
       return attempt("quote", parsed, {}, `quote:${parsed.symbol}`);
     },
 
-    /** Daily bars between two YYYY-MM-DD dates (inclusive). */
-    async history(symbol, { from, to } = {}) {
+    /**
+     * Daily bars between two YYYY-MM-DD dates (inclusive).
+     * fresh: skip stored bars and wait for the store write (used by the sync job).
+     */
+    async history(symbol, { from, to, fresh = false } = {}) {
       const parsed = parseSymbol(symbol);
       const end = to || toISODate(now());
       const start = from || toISODate(new Date(Date.parse(end) - 365 * 86_400_000));
       if (start > end) throw new MarketDataError("`from` must be on or before `to`");
 
-      if (barStore) {
+      if (barStore && !fresh) {
         const stored = await barStore.find(parsed.symbol, start, end);
         // Use stored bars when they cover the range (allowing weekends/holidays).
         if (stored.length && coversRange(stored, start, end)) {
@@ -90,9 +93,11 @@ export function createMarketGateway({ providers, cache = createMemoryCache(), br
       const result = await attempt("history", parsed, { from: start, to: end }, `history:${parsed.symbol}:${start}:${end}`);
       result.data = cleanBars(result.data);
       if (barStore && !result.provenance.cached) {
-        barStore.upsert(parsed.symbol, result.data, result.provenance.source).catch((err) =>
-          logger.warn("bar store upsert failed", { err: err.message })
-        );
+        const write = barStore.upsert(parsed.symbol, result.data, result.provenance.source).catch((err) => {
+          logger.warn("bar store upsert failed", { err: err.message });
+          return 0;
+        });
+        if (fresh) result.stored = await write;
       }
       return result;
     },

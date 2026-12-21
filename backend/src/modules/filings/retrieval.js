@@ -69,17 +69,32 @@ const cosine = (a, b) => {
 /**
  * Hybrid search: BM25 candidates, then dense re-ranking when an embedder is
  * available ({ embedQuery(text), embedDocuments(texts) }, e.g. OpenAIEmbeddings).
+ * Chunks that already carry an `embedding` are not embedded again; new vectors
+ * are written onto the chunk objects and listed in `newlyEmbedded` so the
+ * caller can persist them.
  */
-export async function hybridSearch(chunks, query, { topK = 5, candidates = 30, embedder = null } = {}) {
+export async function hybridSearch(chunks, query, { topK = 5, candidates = 30, embedder = null, stats = {} } = {}) {
   const lexical = bm25Rank(chunks, query).slice(0, candidates);
+  stats.newlyEmbedded = [];
   if (!embedder || lexical.length < 2) return lexical.slice(0, topK).map((c) => ({ ...c, method: "bm25" }));
-  const [qv, dvs] = await Promise.all([embedder.embedQuery(query), embedder.embedDocuments(lexical.map((c) => c.text))]);
-  const dense = lexical.map((c, i) => ({ id: c.id, sim: cosine(qv, dvs[i]) })).sort((a, b) => b.sim - a.sim);
+
+  const byId = new Map(chunks.map((c) => [c.id, c]));
+  const missing = lexical.filter((c) => !byId.get(c.id)?.embedding?.length);
+  const [qv, fresh] = await Promise.all([
+    embedder.embedQuery(query),
+    missing.length ? embedder.embedDocuments(missing.map((c) => c.text)) : Promise.resolve([]),
+  ]);
+  missing.forEach((c, i) => {
+    byId.get(c.id).embedding = fresh[i];
+    stats.newlyEmbedded.push(c.id);
+  });
+
+  const dense = lexical.map((c) => ({ id: c.id, sim: cosine(qv, byId.get(c.id).embedding) })).sort((a, b) => b.sim - a.sim);
   const rrf = new Map();
   lexical.forEach((c, rank) => rrf.set(c.id, 1 / (60 + rank)));
   dense.forEach((d, rank) => rrf.set(d.id, (rrf.get(d.id) || 0) + 1 / (60 + rank)));
   return lexical
-    .map((c) => ({ ...c, score: rrf.get(c.id), method: "hybrid" }))
+    .map(({ embedding, ...c }) => ({ ...c, score: rrf.get(c.id), method: "hybrid" }))
     .sort((a, b) => b.score - a.score)
     .slice(0, topK);
 }

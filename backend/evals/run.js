@@ -13,6 +13,19 @@ import { getChatModel, isLlmAvailable, describeModels } from "../src/modules/llm
 import { connectFhubTools } from "../src/agents/shared/mcpTools.js";
 import { buildResearchGraph, flattenEvidence } from "../src/agents/research/graph.js";
 import { fixtureGateway } from "./fixtures.js";
+import { setEdgarClient, setEmbedder } from "../src/modules/filings/filings.service.js";
+import { FIXTURE_FILING, FIXTURE_TEXT } from "./retrieval/fixtureFiling.js";
+
+// Filing questions use the synthetic NWD 10-K, so evals need no network access
+// to EDGAR. Embeddings are off unless EVAL_EMBEDDINGS=1, to keep runs repeatable.
+setEdgarClient({
+  listFilings: async (ticker) => {
+    if (String(ticker).toUpperCase() !== FIXTURE_FILING.ticker) throw new Error(`No filings for ${ticker} in the eval fixtures`);
+    return [FIXTURE_FILING];
+  },
+  fetchDocument: async () => FIXTURE_TEXT,
+});
+if (process.env.EVAL_EMBEDDINGS !== "1") setEmbedder(null);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);

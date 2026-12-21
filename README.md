@@ -16,11 +16,11 @@ Vue 3 · Node.js/Express · LangGraph · Model Context Protocol · MongoDB · Vi
 | Feature | How it works |
 | --- | --- |
 | **Research agent** | LangGraph graph: router → planner → parallel researchers (`Send`) → deterministic quant node → writer → grounding verifier. Ungrounded drafts are sent back with the exact unsupported figures. Progress streams to the UI over SSE. |
-| **Portfolio agent (human in the loop)** | Loads your paper portfolio and goals, computes risk, proposes orders. Risk limits are checked in code, then the graph pauses with `interrupt()` until you approve, edit or reject. Every proposal, decision and fill is audit-logged. |
-| **MCP server** | 13 tools (quotes, history, fundamentals, news, backtests, risk, SEC filings, portfolio, goals, transactions, paper orders) over Streamable HTTP at `/mcp` and over stdio. Personal access tokens with `read` / `trade` scopes. |
-| **Market data gateway** | Finnhub → Polygon → Alpha Vantage (stocks) and Binance → CoinGecko (crypto) with a circuit breaker, cache, MongoDB bar store and provenance (`source`, `fetchedAt`) on every result. |
+| **Portfolio agent (human in the loop)** | Loads your paper portfolio and goals, computes risk, proposes orders. For allocation requests ("60% SPY, 40% BND") the model only chooses target weights and code computes the share counts. Risk limits are checked in code, then the graph pauses with `interrupt()` until you approve, edit or reject. Every proposal, decision and fill is in an audit log you can view. |
+| **MCP server** | 14 tools (quotes, history, fundamentals, news, backtests, risk, SEC filings, portfolio, goals, transactions, rebalance planning, paper orders) over Streamable HTTP at `/mcp` and over stdio. Personal access tokens with `read` / `trade` scopes. |
+| **Market data gateway** | Finnhub → Polygon → Alpha Vantage (stocks) and Binance → CoinGecko (crypto) with a circuit breaker, cache, MongoDB bar store refreshed by a nightly job, and provenance (`source`, `fetchedAt`) on every result. |
 | **Quant engine** | BigNumber backtester (buy-and-hold, DCA, SMA crossover, take-profit / stop-loss) and risk metrics (drawdown periods, VaR/CVaR, Sharpe, Sortino, correlation). The LLM never does arithmetic. |
-| **SEC filings retrieval** | EDGAR client, section-aware chunking, BM25 plus optional embeddings fused with reciprocal rank fusion. |
+| **SEC filings retrieval** | EDGAR client, section-aware chunking, BM25 plus optional embeddings fused with reciprocal rank fusion. Chunks and embeddings are stored in MongoDB, so each filing is fetched and embedded once. |
 | **Paper trading** | Orders fill at the server's price (never the client's), with position and order-size limits. |
 | Also | AI chat, Vietnamese market data, simulators, calculators, goals, FinCoin rewards, community threads, Plaid bank linking. |
 
@@ -95,9 +95,10 @@ Without a token only the public market-data tools are available.
 ## Testing and evals
 
 ```bash
-npm test                     # 89 backend tests: MongoDB in memory, scripted LLM, no API keys
+npm test                     # 101 backend tests: MongoDB in memory, scripted LLM, no API keys
 cd frontend && npx vitest run
-npm run evals                # research-agent evals against a real model (needs an LLM key)
+npm run evals                # 42 research-agent eval cases against a real model (needs an LLM key)
+npm run evals:retrieval      # filing-search quality: recall@1, recall@3, MRR
 ```
 
 The backend suite covers authentication and ownership rules, FinCoin rewards,
@@ -106,8 +107,9 @@ engine, grounding, filings retrieval, the MCP server (in memory and over HTTP wi
 tokens), both agent graphs and the agent API.
 
 `npm run evals` runs the research agent on [a fixed dataset](backend/evals/dataset.json)
-with fixed market data and scores tool choice, required and forbidden content
-(including a prompt-injection probe in the news), grounding, latency and tokens.
+(42 cases in English and Vietnamese) with fixed market data and a synthetic 10-K, and
+scores tool choice, required and forbidden content (including prompt-injection
+probes in the news), grounding, latency and tokens.
 It writes `backend/evals/results/latest.md`. CI runs the tests on every push. The
 evals workflow is manual because it costs tokens.
 
@@ -121,11 +123,13 @@ from the Google Maps browser key, which must be restricted by HTTP referrer.
 
 ## Deployment
 
-- **Frontend:** Netlify (`frontend/dist`).
-- **API:** the long-running server (`npm start`) on Render, Fly.io or Railway. Agent
-  runs stream for up to a minute over SSE, which serverless functions buffer or cut
-  off. The Netlify function (`backend/functions/server.mjs`) still serves the
-  regular REST API.
+- **API, agents, MCP and the nightly price sync:** Render, from [`render.yaml`](render.yaml)
+  (New → Blueprint). Agent runs stream for up to a minute over SSE, which serverless
+  functions cut off.
+- **Frontend:** Netlify (`netlify.toml`).
+
+Step-by-step guide, including the custom-domain step that keeps sign-in working in
+Safari: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Project structure
 
@@ -139,17 +143,18 @@ backend/
     modules/llm/             provider-agnostic chat models, token budget, /api/llm
     modules/filings/         SEC EDGAR client and hybrid retrieval
     modules/paper/           paper trading, guardrails, audit log
-    quant/                   backtester and risk metrics
+    quant/                   backtester, risk metrics, rebalance planner
+    jobs/                    nightly price sync (npm run jobs:sync-bars)
     middleware/, lib/, config/
   Endpoints/                 REST routes (auth, users, chat, goals, market, ...)
   Database_Schema/           Mongoose models
   tests/                     Vitest + supertest + mongodb-memory-server
-  evals/                     agent eval harness, dataset and fixtures
+  evals/                     agent and retrieval evals, dataset, fixtures
 frontend/src/
   views/Agents/AgentsPage.vue  research timeline, approval card, MCP tokens
   services/serverAI.js         all AI calls via the backend
   services/vendorApi.js        all vendor market data via the backend relay
-docs/                        architecture notes and roadmap
+docs/                        architecture, deployment guide, roadmap
 ```
 
 ## License

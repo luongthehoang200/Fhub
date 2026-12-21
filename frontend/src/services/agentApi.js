@@ -49,6 +49,7 @@ export const agentApi = {
   runs: () => api.get("/api/agents/runs").then((r) => r.data),
   run: (threadId) => api.get(`/api/agents/runs/${encodeURIComponent(threadId)}`).then((r) => r.data),
   llmStatus: () => api.get("/api/llm/status").then((r) => r.data),
+  audit: (params = {}) => api.get("/api/agents/audit", { params }).then((r) => r.data),
 };
 
 export const mcpApi = {
