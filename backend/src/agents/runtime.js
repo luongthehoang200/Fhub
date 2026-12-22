@@ -1,15 +1,30 @@
+import { createRequire } from "node:module";
 import mongoose from "mongoose";
 import { MemorySaver } from "@langchain/langgraph";
 import { MongoDBSaver } from "@langchain/langgraph-checkpoint-mongodb";
+import { env } from "../config/env.js";
 import { logger } from "../lib/logger.js";
 
-// Checkpointer: MongoDB when connected (runs survive restarts and can be resumed
-// by any server), memory otherwise (development and tests).
+// The checkpoint saver ships with its own MongoDB driver (v7) and calls APIs the
+// older driver inside Mongoose lacks, so it gets its own client from that driver.
+const requireFromSaver = createRequire(createRequire(import.meta.url).resolve("@langchain/langgraph-checkpoint-mongodb"));
+
+/** A MongoDB-backed checkpointer: runs survive restarts and any instance can resume them. */
+export function createMongoCheckpointer(uri, dbName) {
+  const { MongoClient } = requireFromSaver("mongodb");
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
+  const saver = new MongoDBSaver({ client, dbName });
+  saver.close = () => client.close();
+  return saver;
+}
+
+// MongoDB when connected outside tests, memory otherwise (development without a
+// database, unit tests).
 let checkpointer = null;
 export function getCheckpointer() {
   if (checkpointer) return checkpointer;
-  if (mongoose.connection.readyState === 1 && process.env.NODE_ENV !== "test") {
-    checkpointer = new MongoDBSaver({ client: mongoose.connection.getClient(), dbName: mongoose.connection.name });
+  if (mongoose.connection.readyState === 1 && process.env.NODE_ENV !== "test" && env.mongoUri) {
+    checkpointer = createMongoCheckpointer(env.mongoUri, mongoose.connection.name);
     logger.info("LangGraph checkpoints stored in MongoDB");
   } else {
     checkpointer = new MemorySaver();
