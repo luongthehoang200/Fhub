@@ -134,8 +134,33 @@ Backtests and paper fills use `bignumber.js`. A 30% take-profit triggers at exac
 | Token theft from the database | MCP tokens stored as SHA-256 hashes; Plaid tokens encrypted with AES-256-GCM. |
 | Runaway agent cost | Per-user daily token budget, rate limits, bounded tool loops and revision counts, recursion limit. |
 | Prompt injection | Third-party text marked untrusted; write tools withheld from agents; trades need human approval and guardrails in code. |
+| Script injection through model output | Answers can be steered by web pages, so everything rendered with `v-html` goes through DOMPurify (`utils/safeHtml.js`); third-party table data is escaped when the HTML is built. |
 
-## 8. Testing strategy
+## 8. Chat routing (`modules/assistant/`)
+
+The FinBud chat used to make three model calls in a row before answering
+(detect the language, name the thread, classify the message into a `#command`),
+then dispatch by substring-matching the model's text. It also sent fixed replies
+back to the model to translate them.
+
+Now one call to `POST /api/assistant/route` returns
+`{ language, languageCode, intent, symbol?, quantity?, amount?, category?, title? }`.
+The intent is one of a fixed list, and the arguments are validated with Zod
+(`intents.js`). Invalid fields are dropped rather than failing the whole route, and
+an intent missing what it needs (a buy with no quantity) is marked `missing`, so the
+client asks instead of guessing. Messages that start with a known `#command` are
+parsed without a model call. On the client, each intent has a handler in
+`components/ChatPage/chat/intentHandlers.js` that receives a small context object
+(services, `push`, `say`), so the handlers are unit-tested without mounting the
+1,700-line component. Fixed replies come from an English/Vietnamese table and are
+translated only for other languages.
+
+For a price question this means one model call instead of five: the old flow made
+three before dispatch, one to translate the reply and one for a follow-up
+suggestion. `npm run evals:routing` measures intent, language and argument accuracy
+on 34 labelled messages.
+
+## 9. Testing strategy
 
 - **Deterministic agent tests.** `tests/helpers/fakes.js` provides `ScriptedChatModel`,
   a LangChain chat model driven by a script, and a fixed market gateway. Graph tests
@@ -151,7 +176,7 @@ Backtests and paper fills use `bignumber.js`. A 30% take-profit triggers at exac
 - **Evals** (`backend/evals/`) measure what unit tests can't: whether a real model
   chooses the right tools, stays grounded and ignores injected instructions.
 
-## 9. Deployment notes
+## 10. Deployment notes
 
 - Agent runs stream for 10–60 seconds, so deploy the API as a long-running Node
   server (`npm start`, defined in `render.yaml`). The Netlify function adapter serves
