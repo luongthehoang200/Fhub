@@ -15,7 +15,7 @@
 
       <button class="social-btn" @click="signUpWithGoogle">
         <span class="btn-content">
-          <img src="@/assets/googleLogo.png" class="google-logo" alt="Google Logo">
+          <img src="@/assets/googleLogo.png" class="google-logo" alt="">
           Sign up with Google
         </span>
       </button>

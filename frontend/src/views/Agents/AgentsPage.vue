@@ -423,7 +423,11 @@ export default {
       this.portfolio.deciding = true;
       try {
         const orders = this.selectedOrders.map(({ symbol, side, quantity, reason }) => ({ symbol, side, quantity, reason: reason || "" }));
-        const body = action === "approve" ? { action, orders } : { action };
+        // Send orders only when the user changed them, so the audit log can tell
+        // "approved as proposed" from "approved with edits".
+        const proposed = this.portfolio.approval.orders;
+        const edited = orders.length !== proposed.length || orders.some((o, i) => o.symbol !== proposed[i].symbol || o.quantity !== proposed[i].quantity);
+        const body = action === "approve" && edited ? { action, orders } : { action };
         const r = await agentApi.decide(this.portfolio.threadId, body);
         this.portfolio.approval = null;
         this.portfolio.status = r.status;
