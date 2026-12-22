@@ -36,6 +36,20 @@ setModelFactory(({ tier }) =>
       if (system.startsWith("You write the final answer")) {
         return "## Apple at a glance\n\nApple trades at **$200** [1] with a P/E of 28.5 [2].\n\n- Valuation is above the market average.\n- Prices come from the fixed test data.";
       }
+      if (system.startsWith("You route messages for FinBud")) {
+        const human = String([...messages].reverse().find((m) => m.getType?.() === "human")?.content ?? "");
+        const msg = human.split("<message>")[1] || "";
+        const title = /include a title/.test(human) ? { title: "E2E Chat" } : {};
+        const lang = /[ăâđêôơư]/i.test(msg) ? { language: "Vietnamese", languageCode: "vi" } : { language: "English", languageCode: "en" };
+        if (/spent/i.test(msg)) return JSON.stringify({ ...lang, ...title, intent: "expense", amount: 12.5, description: "coffee", category: "Food & Groceries" });
+        if (/price/i.test(msg)) return JSON.stringify({ ...lang, ...title, intent: "stock_price", symbol: "aapl" });
+        return JSON.stringify({ ...lang, ...title, intent: "general" });
+      }
+      if (system.startsWith("You are FinBud, a friendly")) return "Saving **20%** of your income is a solid start ✨";
+      if (!system) {
+        const human = String([...messages].reverse().find((m) => m.getType?.() === "human")?.content ?? "");
+        if (human.startsWith("Suggest one short follow-up")) return "How do I build an emergency fund?";
+      }
       if (system.startsWith("You are a portfolio assistant")) {
         return JSON.stringify({ summary: "Put about a third of your cash into a broad ETF.", targets: { SPY: 0.3 } });
       }
@@ -52,7 +66,29 @@ await new User({
   identityData: { displayName: "E2E User", firstName: "E2E" },
 }).save();
 
-const server = createApp().listen(PORT, () => console.log(`e2e api ready on :${PORT}`));
+// A second user for the chat spec: its own login rate-limit key and its own transactions.
+await new User({
+  email: "chat@example.com",
+  accountData: { username: "chat@example.com", password: "Passw0rd!x", priviledge: "user" },
+  identityData: { displayName: "Chat User", firstName: "Chat" },
+}).save();
+
+// Test-only (this file is never deployed): a fresh user per test, so tests can
+// repeat and retry without state left by earlier runs, and each login has its own rate-limit key.
+const app = createApp();
+let nextUser = 0;
+app.post("/__e2e/users", async (req, res) => {
+  nextUser += 1;
+  const email = `e2e-${Date.now()}-${nextUser}@example.com`;
+  await new User({
+    email,
+    accountData: { username: email, password: "Passw0rd!x", priviledge: "user" },
+    identityData: { displayName: "E2E User", firstName: "E2E" },
+  }).save();
+  res.json({ email, password: "Passw0rd!x" });
+});
+
+const server = app.listen(PORT, () => console.log(`e2e api ready on :${PORT}`));
 const stop = async () => {
   server.close();
   await mongo.stop();

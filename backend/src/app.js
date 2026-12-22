@@ -36,6 +36,7 @@ import aiWorkflowRoute from "../Endpoints/services/aiWorkflowService.js";
 import marketRoutes from "./modules/market/market.routes.js";
 import tradingRoutes from "./modules/paper/trading.routes.js";
 import llmRoutes from "./modules/llm/llm.routes.js";
+import assistantRoutes from "./modules/assistant/assistant.routes.js";
 import agentRoutes from "./agents/agent.routes.js";
 import mcpRoutes from "./mcp/mcp.routes.js";
 
@@ -104,6 +105,7 @@ export function createApp({ sessionStore } = {}) {
   router.use("/", tradingRoutes);
   router.use("/api/market", marketRoutes);
   router.use("/api/llm", llmRoutes);
+  router.use("/api/assistant", assistantRoutes);
   router.use("/api/agents", agentRoutes);
   router.use("/mcp", mcpRoutes);
 

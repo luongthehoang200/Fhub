@@ -194,11 +194,9 @@ import RagProcess from "./RagProcess.vue";
 // SERVICES + LIBRARY IMPORT
 import axios from "axios";
 import { gptServices } from "@/services/gptServices";
-import {
-  getSources,
-  getVideos,
-  getRelevantQuestions,
-} from "@/services/serperService.js";
+import { routeMessage, chatServices } from "@/services/assistantApi";
+import { handleIntent, answerWithContext } from "./chat/intentHandlers";
+import { reply, makeSay, langOf, guessLang } from "./chat/replies";
 import api from "@/utils/api";
 import { serverGenAI, fileToBase64 } from "@/services/serverAI";
 
@@ -431,1004 +429,122 @@ export default {
 
     // ---------------------------- RESPONSE MESSGE ----------------------------
     async sendMessage(newMessage) {
-      // Handle both string messages and RAG message objects
-      const userMessage =
-        typeof newMessage === "string"
-          ? newMessage.trim()
-          : newMessage.message.trim();
-
-      const language = await gptServices([
-        {
-          role: "user",
-          content: `Detect the language of this message and return only the language name in English. Examples:
-					- For "Hello": "English"
-					- For "Xin chào": "Vietnamese"
-					Now detect this message: "${userMessage}"`,
-        },
-      ]);
-
-      //UPDATE THREAD NAME BASED ON FIRST MESSAGE
-      if (this.messages.length === 1) {
-        const response = await gptServices([
-          {
-            role: "system",
-            content: `You are an assistant for naming conversations with short, descriptive English titles.
-Here are a few examples:
-
-"Europe Vacation" from "What are must-visit places in Europe?"
-
-"Project Extension" from "We need to push the deadline back by 2 weeks due to some issues."
-
-Summarize the following into an English conversation title, no more than 5 words`,
-          },
-          {
-            role: "user",
-            content: userMessage,
-          },
-        ]);
-        if (this.$route.path === "/chat-view") {
-          this.$emit("initialThreadName", response);
-        } else {
-          try {
-            const currentThreadID = this.$store.getters["threads/getThreadID"];
-            const threadApi = `${process.env.VUE_APP_DEPLOY_URL}/threads/${currentThreadID}`;
-            axios.put(threadApi, { title: response }, {
-              withCredentials: true,
-            });
-          } catch (err) {
-            console.error("Error on updating thread name:", err.message);
-          }
-        }
-      }
-
-      //ONLY EXECUTE COMMAND/SHOW PROMPT IF THERE IS SOME MESSAGES IN THE USER INPUT
-      if (userMessage.length != 0) {
-        const answers = [];
-        const htmlContents = [];
-        let newSources = [];
-        let newVideos = [];
-        let newRelevantQuestions = [];
-
-        // Add thinking message
-        this.addTypingResponse("", false, [], [], [], true);
-
-        // If in RAG mode, process with enhanced context
-        if (
-          this.chatMode === "rag" &&
-          typeof newMessage === "object" &&
-          newMessage.context
-        ) {
-          try {
-            // Get response from GPT with enhanced context
-            const gptResponse = await gptServices([
-              {
-                role: "system",
-                content: `You are FinBud, a financial assistant. Use the following context to provide a detailed answer to the user's question.
-
-RELEVANT CONTEXT:
-${newMessage.context}
-
-Please provide a comprehensive answer that:
-1. Uses the context above to inform your response
-2. Maintains a friendly and professional tone
-3. Focuses on financial accuracy and clarity
-4. Includes specific details from the context when relevant`,
-              },
-              {
-                role: "user",
-                content: userMessage, // Use original query
-              },
-            ]);
-
-            answers.push(gptResponse);
-
-            // Remove thinking message
-            this.messages = this.messages.filter((msg) => !msg.isThinking);
-
-            // Add response to messages
-            this.addTypingResponse(
-              gptResponse,
-              false,
-              newSources,
-              newVideos,
-              newRelevantQuestions
-            );
-
-            // Save chat to backend if authenticated
-            if (this.isAuthenticated) {
-              try {
-                const chatApi = `${process.env.VUE_APP_DEPLOY_URL}/chats`;
-                const reqBody = {
-                  prompt: this.currentUserMessageText, // Save original query
-                  response: [gptResponse],
-                  sources: newSources,
-                  videos: newVideos,
-                  threadId: this.currentThreadID,
-                  context: newMessage.context, // Save the context
-                };
-                await axios.post(chatApi, reqBody);
-              } catch (err) {
-                console.error("Error on saving chat:", err.message);
-              }
-            }
-
-            this.scrollChatFrameToBottom();
-            return;
-          } catch (error) {
-            console.error("Error in RAG mode:", error);
-            // Fall back to normal processing if RAG fails
-          }
-        }
-
-        // Continue with normal processing for non-RAG mode or if RAG failed
-        const gptDefine = await gptServices([
-          {
-            role: "user",
-            content: `You are an intelligent assistant. Given a natural language message from the user, detect which of the following 10 actions it belongs to. Then extract the necessary information and return a **formatted command** for that action if found.
-
-					### Supported Actions & Return Formats:
-					0. **General Message** MAJORITY OF THE MESSAGE WILL BE THIS ONE 
-					- User intent: General message, not related to any specific action.
-					- Format: **[user_message]**
-					- Example: "Tell me about the weather today" → "Tell me about the weather today"
-
-					1. **Stock Price**  
-					- User intent: Ask for a stock price, return only the stock code (ticker symbol) in uppercase.
-					- Phrases may include: "giá cổ phiếu", "stock price of", "bao nhiêu tiền cổ phiếu", etc.
-					- Format: **[STOCK_CODE_IN_UPPERCASE]**  
-					- Example: "giá cổ phiếu của Coca Cola" → Return "KO", "What's the price of tesla stock?" → "TSLA", 
-
-					2. **Search**  
-					- Trigger only when the user is requesting for detailed information or definitions about specific concepts, terms, or topics that are not related to stock prices, not conversational questions.
-					- Example triggers: "Explain ROI", "What is inflation?", "Tell me about compound interest"
-					- Format: #search [term]					
-
-					3. **Define Financial Term**  
-					- User intent: Ask for meaning of a financial term  
-					- Format: **#define [term]**  
-					- Example: "What does IPO mean?" → "#define IPO"
-
-					4. **Top 5 Cryptocurrencies**  
-					- User intent: Ask about top cryptocurrencies  
-					- Format: **#crypto**  
-					- Example: "Show me top cryptocurrencies" → "#crypto"
-
-					5. **Real Estate Lookup**  
-					- User intent: Ask for properties in an area  
-					- Format: **#realestate [area_name]**  
-					- Example: "Show me houses in New York" → "#realestate new york"  
-					- If no area is mentioned, default to: **#realestate San Jose**
-
-					6. **Income**  
-					- User intent: Add money to the account (e.g., income, deposit, or refund).
-					- Format: **#add [description] [amount]**  
-					- Example: "I received 125 from a refund" → "#add refund 125"
-
-					7. **Expense**  
-					- User intent: Subtract money from the account for something spent (e.g., purchase or bill). 
-					- Format: **#spend [description] [amount]**  
-					- Example: "I spend 80 on groceries" → "#spend groceries 80", "Tao mua xe máy với giá 10 dollar" → #spend xe máy 10
-
-					8. **Buy Stock**  
-					- User intent: Buy a stock with quantity  
-					- Format: **#buy [STOCK_CODE_IN_UPPERCASE] [quantity]**  
-					- Example: "I want to buy 10 shares of Tesla" → "#buy TSLA 10"
-
-					9. **Sell Stock**  
-					- User intent: Sell a stock with quantity  
-					- Format: **#sell [STOCK_CODE_IN_UPPERCASE] [quantity]**  
-					- Example: "Sell 5 shares of AAPL" → "#sell AAPL 5"
-
-					10. **Add a Goal**  
-					- User intent: Create a goal  
-					- Format: **#create goal**  
-					- Example: "I want to create a savings goal" → "#create goal"
-
-					11. **Analyze Portfolio**
-					- User intent: Analyze portfolio
-					- Format: **#analyze Portfolio**
-					
-					12. **Play Game**
-					- User intent: Play a game or trivia
-					- Format: **#play [game_type]** (Type can be 'catch' or 'trivia')
-					- Example: "Chơi game" → "#play catch", "Chơi giải đố" → "#play trivia"
-
-					13. **Draw Chart**
-					- User intent: Request a visual chart or diagram of a stock or financial trend.
-					- Format: **#chart [STOCK_CODE_IN_UPPERCASE]**
-					- Example: "Vẽ biểu đồ Tesla" → "#chart TSLA", "Show me AAPL chart" → "#chart AAPL"
-
-					14. **Action Menu**
-					- User intent: Ask what you can do.
-					- Format: **#actions**
-					- Example: "Bạn làm được gì?" → "#actions"
-
-					15. **Financial Quiz**
-					- User intent: Request a quiz about a financial concept.
-					- Format: **#quiz [topic]**
-					- Example: "Tạo quiz về dividend" → "#quiz dividend"
-
-					### Instruction:
-					Given the user message: "${newMessage}", respond with the correct formatted command according to the rules above.  
-					If no suitable category is found, return the original message unchanged: "${newMessage}".
-					`,
-					},
-				]);
-
-        // HANDLE PLAY(12)
-        if (gptDefine.toLowerCase().includes("#play")) {
-          const gameType = gptDefine.split(" ").pop() === 'trivia' ? 'trivia' : 'catch';
-          const botMessage = {
-            id: Date.now(),
-            text: gameType === 'trivia' ? "Let's test your financial knowledge!" : "Catch as many coins as you can!",
-            isUser: false,
-            timestamp: new Date().toLocaleTimeString(),
-            isGame: true,
-            gameType: gameType
-          };
-          this.messages.push(botMessage);
-          this.scrollChatFrameToBottom();
-          return;
-        }
-
-        // HANDLE TRANSACTION (#add / #spend)
-        if (gptDefine.toLowerCase().includes("#add") || gptDefine.toLowerCase().includes("#spend")) {
-          const isAdd = gptDefine.toLowerCase().includes("#add");
-          const parts = gptDefine.split(" ");
-          const amount = parseFloat(parts.pop()) || 0;
-          // Clean the description: get only the part between command and amount, remove any AI chatter
-          let desc = parts.slice(1).join(" ").replace(/\*\*|#add|#spend/gi, "").trim();
-          if (desc.split('\n').length > 1) desc = desc.split('\n')[0]; // Take only first line to avoid AI reasoning
-          desc = desc || (isAdd ? "Income" : "Expense");
-          
-          const botMessage = {
-            id: Date.now(),
-            text: `${isAdd ? 'Thu nhập' : 'Chi tiêu'} $${amount} cho "${desc}" đã được ghi lại!`,
-            isUser: false,
-            timestamp: new Date().toLocaleTimeString(),
-            financeCard: {
-              type: isAdd ? 'income' : 'expense',
-              amount: amount,
-              description: desc,
-              chartData: {
-                series: [isAdd ? 100 : 40, isAdd ? 40 : 100],
-                options: {
-                  labels: ['Income', 'Expenses'],
-                  colors: ['#10B981', '#EF4444'],
-                  chart: { type: 'donut' }
-                }
-              }
-            }
-          };
-          this.messages.push(botMessage);
-          this.scrollChatFrameToBottom();
-          return;
-        }
-
-        // HANDLE CHART(13)
-        if (gptDefine.toLowerCase().includes("#chart")) {
-          const symbol = gptDefine.split(" ").pop() || "AAPL";
-          const botMessage = {
-            id: Date.now(),
-            text: `Đây là biểu đồ của ${symbol.toUpperCase()} mà bạn yêu cầu.`,
-            isUser: false,
-            timestamp: new Date().toLocaleTimeString(),
-            showChart: true,
-            stockSymbol: symbol.toUpperCase(),
-          };
-          this.messages.push(botMessage);
-          this.scrollChatFrameToBottom();
-          return;
-        }
-
-        // HANDLE DEFINE(2)
-        if (gptDefine.toLowerCase().includes("#define")) {
-          try {
-            const term = gptDefine
-              .substring(
-                gptDefine.toLowerCase().indexOf("define") + "define".length
-              )
-              .trim();
-            const prompt = `Explain ${term} to me as if I'm 15 in this language ${language} `;
-            const gptResponse = await gptServices([
-              { role: "user", content: prompt },
-            ]);
-            answers.push(gptResponse);
-          } catch (err) {
-            console.error("Error in define message:", err);
-          }
-        }
-        // HANDLE BUY (7)
-        else if (gptDefine.toLowerCase().includes("#buy")) {
-          const buyRegex = /#buy\s+([A-Z]+)\s+(\d+)/i;
-          const match = gptDefine.match(buyRegex);
-          if (match) {
-            const stockSymbol = match[1].toUpperCase();
-            const quantity = parseInt(match[2], 10);
-            if (stockSymbol && !isNaN(quantity)) {
-              // Navigate to stock simulator and auto-open modal
-              this.$router.push("/stock-simulator").then(() => {
-                // Wait for component to mount, then emit event
-                setTimeout(() => {
-                  if (this.$eventBus) {
-                    this.$eventBus.$emit("stock-buy-request", {
-                      symbol: stockSymbol,
-                      quantity: quantity,
-                      action: "buy",
-                    });
-                  }
-                }, 500);
-              });
-
-              const res = `I'll help you buy ${quantity} shares of ${stockSymbol}. Opening the stock trading interface for you!`;
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text into ${language}. Respond only with the translated text: "${res}".`,
-                },
-              ]);
-              answers.push(Responsegpt);
-            } else {
-              const res = "Invalid stock symbol or quantity";
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text into ${language}. Respond only with the translated text: "${res}".`,
-                },
-              ]);
-              answers.push(Responsegpt);
-            }
-          } else {
-            const res =
-              "Invalid stock symbol or quantity format. Please use: #buy SYMBOL QUANTITY";
-            const Responsegpt = await gptServices([
-              {
-                role: "user",
-                content: `Translate the following text into ${language}. Respond only with the translated text: "${res}".`,
-              },
-            ]);
-            answers.push(Responsegpt);
-          }
-        }
-
-        // HANDLE SELL (8)
-        else if (gptDefine.toLowerCase().includes("#sell")) {
-          const sellRegex = /#sell\s+([A-Z]+)\s+(\d+)/i;
-          const match = gptDefine.match(sellRegex);
-          if (match) {
-            const stockSymbol = match[1].toUpperCase();
-            const quantity = parseInt(match[2], 10);
-            if (stockSymbol && !isNaN(quantity)) {
-              // Navigate to stock simulator and auto-open modal
-              this.$router.push("/stock-simulator").then(() => {
-                // Wait for component to mount, then emit event
-                setTimeout(() => {
-                  if (this.$eventBus) {
-                    this.$eventBus.$emit("stock-sell-request", {
-                      symbol: stockSymbol,
-                      quantity: quantity,
-                      action: "sell",
-                    });
-                  }
-                }, 500);
-              });
-
-              const res = `I'll help you sell ${quantity} shares of ${stockSymbol}. Opening the stock trading interface for you!`;
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text into ${language}. Respond only with the translated text: "${res}".`,
-                },
-              ]);
-              answers.push(Responsegpt);
-            } else {
-              const res = "Invalid stock symbol or quantity";
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text into ${language}. Respond only with the translated text: "${res}".`,
-                },
-              ]);
-              answers.push(Responsegpt);
-            }
-          } else {
-            const res =
-              "Invalid stock symbol or quantity format. Please use: #sell SYMBOL QUANTITY";
-            const Responsegpt = await gptServices([
-              {
-                role: "user",
-                content: `Translate the following text into ${language}. Respond only with the translated text: "${res}".`,
-              },
-            ]);
-            answers.push(Responsegpt);
-          }
-        }
-        // HANDLE ADD TRANSACTION (6)
-        else if (gptDefine.toLowerCase().includes("#add")) {
-          try {
-            const match = gptDefine.match(/#add\s+([\p{L}\p{N}\s]+)\s+(\d+)/iu);
-            if (match) {
-              const description = match[1].trim();
-              const amount = parseInt(match[2], 10);
-              const type = "Income";
-              const balance = await this.calculateNewBalance(amount);
-              const category = await this.categorizeTransaction(
-                description,
-                type
-              );
-              await this.addTransaction(description, amount, type, category);
-              const res = `Transaction added: "${description}" as a ${type} in category "${category}" with amount $${Math.abs(
-                amount
-              )}. Your new balance is $${balance}.`;
-              console.log(res);
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text "${res}" into ${language}. Respond only with the translated text`,
-                },
-              ]);
-              console.log(Responsegpt);
-              answers.push(Responsegpt);
-              const baseUrl = window.location.origin.includes("localhost")
-                ? "http://localhost:8888"
-                : "https://finbud.pro";
-              const url = `${baseUrl}/goal/`;
-              // window.open(url, "_blank");
-            } else {
-              const res =
-                "Please specify the description and amount you want to add.";
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text "${res}" into ${language}. Respond only with the translated text`,
-                },
-              ]);
-              answers.push(Responsegpt);
-              const baseUrl = window.location.origin.includes("localhost")
-                ? "http://localhost:8888"
-                : "https://finbud.pro";
-              const url = `${baseUrl}/goal/`;
-              window.open(url, "_blank");
-            }
-          } catch (err) {
-            console.error("Error in add transaction:", err.message);
-          }
-        }
-        // HANDLE SPEND TRANSACTION (7)
-        else if (gptDefine.toLowerCase().includes("#spend")) {
-          try {
-            const match = gptDefine.match(
-              /#spend\s+([\p{L}\p{N}\s]+)\s+(\d+)/iu
-            );
-            if (match) {
-              const accountCheck = await this.checkAccountBalance();
-              if (!accountCheck) {
-                const res = `Account balance is not set yet, please set your account balance first`;
-                const Responsegpt = await gptServices([
-                  {
-                    role: "user",
-                    content: `Translate the following text "${res}" into ${language}. Respond only with the translated text.`,
-                  },
-                ]);
-                answers.push(Responsegpt);
-                // this.openNewWindow("/goal");
-              } else {
-                const description = match[1].trim();
-                const amount = -parseInt(match[2], 10);
-                const type = "Expense";
-                const balance = await this.calculateNewBalance(amount);
-                const category = await this.categorizeTransaction(
-                  description,
-                  type
-                );
-                await this.addTransaction(description, amount, type, category);
-                const res = `Transaction added: "${description}" as a ${type} in category "${category}" with amount $${Math.abs(
-                  amount
-                )}. Your new balance is $${balance}.`;
-                const Responsegpt = await gptServices([
-                  {
-                    role: "user",
-                    content: `Translate the following text "${res}" into ${language}. Respond only with the translated text`,
-                  },
-                ]);
-                answers.push(Responsegpt);
-              }
-              //this.openNewWindow("/goal");
-              const baseUrl = window.location.origin.includes("localhost")
-                ? "http://localhost:8888"
-                : "https://finbud.pro";
-
-              const url = `${baseUrl}/goal/`;
-              // window.open(url);
-              setTimeout(() => {
-                window.addEventListener("load", () => {
-                  const previewButton = document.querySelector(".preview-btn");
-                  if (previewButton) previewButton.click();
-                });
-              }, 2000);
-            } else {
-              const res =
-                "Please specify the description and amount you want to spend.";
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text "${res}" into ${language}. Respond only with the translated text`,
-                },
-              ]);
-              answers.push(Responsegpt);
-            }
-          } catch (err) {
-            console.error("Error in spend transaction:", err.message);
-          }
-        }
-        // RETURNS CRYPTO TABLE (3)
-        else if (gptDefine.toLowerCase().includes("#crypto")) {
-          //FETCHING COIN DATA
-          let coinData = [];
-          try {
-            const res = await axios.get(
-              `${VENDOR_RELAY}/coinranking/coins?timePeriod=7d`
-            );
-            coinData = res.data.data.coins;
-          } catch (err) {
-            console.error("Failed to fetch cr quotes:", err);
-          }
-          let tableTemplate = `
-				<div class="table-title"> Top 10 đồng Coin vốn hóa lớn nhất </div>
-				<div class="responsive-table-wrapper">
-				<table class="finbud-data-table">
-				<thead>
-				    <tr>
-				    <th>Tên</th>
-				    <th>Hạng</th>
-				    <th>Cấp</th>
-				    <th>Giá</th>
-				    <th>Kí hiệu</th>
-				    <th>Biến động</th>
-				    </tr>
-				</thead>
-				<tbody id="tableBody" class="table-body">`;
-          coinData.slice(0, 10).map((item) => {
-            tableTemplate += `
-				    <tr>
-				    <td><img style="width: 50px; aspect-ratio: 1;" src=${item.iconUrl} alt=${
-              item.name
-            }
-						}>${item.name}</td>
-				    <td>${item.rank}</td>
-				    <td>${item.tier}</td>
-				    <td>${parseFloat(item.price).toFixed(2)}$</td>
-				    <td>${item.symbol}</td>
-				    <td>${item.change}</td>
-				    </tr>
-				`;
-          });
-          tableTemplate += `</tbody></table></div>`;
-          this.messages.push({
-            text: ``,
-            htmlContent: tableTemplate,
-            isUser: false,
-            typing: true,
-            timestamp: new Date().toLocaleTimeString(),
-          });
-          htmlContents.push(tableTemplate);
-        }
-        // // RETURNS REALESTATE TABLE
-        else if (gptDefine.includes("#realestate")) {
-          let userInputToken = gptDefine.split(/\s+/);
-          let searchLocation;
-
-          const capitalizeLocation = (word) => {
-            return word
-              .split(" ")
-              .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-              .join(" ");
-          };
-
-          if (userInputToken.length > 1) {
-            userInputToken = userInputToken.slice(1, userInputToken.length);
-            searchLocation = capitalizeLocation(userInputToken.join(" "));
-          } else {
-            searchLocation = "San Jose";
-          }
-          let propertiesData = [
-            {
-              propertyType: "Single Family Home",
-              formattedAddress: "123 Main St, San Jose, CA 95112",
-              price: "$1,200,000",
-              status: "For Sale",
-            },
-            {
-              propertyType: "Condo",
-              formattedAddress: "456 Elm St, San Jose, CA 95126",
-              price: "$850,000",
-              status: "Pending",
-            },
-            {
-              propertyType: "Townhouse",
-              formattedAddress: "789 Oak Ave, San Jose, CA 95128",
-              price: "$975,000",
-              status: "Sold",
-            },
-            {
-              propertyType: "Apartment",
-              formattedAddress: "101 Pine St, San Jose, CA 95110",
-              price: "$3,200/mo",
-              status: "For Rent",
-            },
-            {
-              propertyType: "Duplex",
-              formattedAddress: "202 Maple Dr, San Jose, CA 95125",
-              price: "$1,050,000",
-              status: "For Sale",
-            },
-          ];
-          // const BASE_URL = "https://api.rentcast.io/v1/listings/sale";
-          // try {
-          // 	const response = await axios.get(BASE_URL, {
-          // 		params: { city: searchLocation },
-          // 		headers: {
-          // 			accept: 'application/json',
-          // 			"X-Api-Key": API_KEY
-          // 		},
-          // 	});
-          // 	// console.log(response.data)
-          // 	propertiesData = response.data;
-          // } catch (err) {
-          // 	console.error("Error fetching property data:", err);
-          // }
-          let tableTemplate = `
-				<div style="font-weight: 900; font-size: 30px"> Danh sách 5 Bất động sản ở ${searchLocation} </div>
-				<table>
-				<thead>
-				    <tr>
-				    <th>Loại</th>
-				    <th>Địa chỉ</th>
-				    <th>Giá</th>
-				    <th>Tình trạng</th>
-				    </tr>
-				</thead>
-				<tbody id="tableBody" class="table-body">`;
-          propertiesData.slice(0, 5).map((item) => {
-            tableTemplate += `
-				    <tr>
-				    <td>${item.propertyType}</td>
-				    <td>${item.formattedAddress}</td>
-				    <td>${item.price.toLocaleString()}$</td>
-				    <td>${item.status}</td>
-				    </tr>`;
-          });
-          tableTemplate += `</tbody></table>`;
-          htmlContents.push(tableTemplate);
-          this.messages.push({
-            text: ``,
-            htmlContent: tableTemplate,
-            isUser: false,
-            typing: true,
-            timestamp: new Date().toLocaleTimeString(),
-          });
-        }
-        // HANDLE STOCK
-        else if (this.extractStockCode(gptDefine)) {
-          try {
-            const stockCode = this.extractStockCode(gptDefine)[0];
-            const stockResponse = await axios.get(
-              `${VENDOR_RELAY}/alphavantage/query?function=GLOBAL_QUOTE&symbol=${stockCode}`
-            );
-            const price = stockResponse.data["Global Quote"]["05. price"];
-            const timeStamp = new Date().toLocaleTimeString();
-            let alphavantageResponse = `The current price of ${stockCode} stock is $${price}, as of ${timeStamp}. Would you like a detailed analysis?`;
-            const alphavantageResponsegpt = await gptServices([
-              {
-                role: "user",
-                content: `Translate "${alphavantageResponse}" into this language ${language}. Respond only with the translated text.`,
-              },
-            ]);
-            answers.push(alphavantageResponsegpt);
-
-            this.messages.push({
-              text: alphavantageResponsegpt,
-              isUser: false,
-              typing: false,
-              isConfirm: true,
-              confirmAction: 'analyze',
-              confirmParams: { stockCode, price },
-              timestamp: new Date().toLocaleTimeString(),
-            });
-
-            // Add a message that will trigger the chart display
-            this.messages.push({
-              text: "",
-              isUser: false,
-              typing: false,
-              showChart: true,
-              stockSymbol: stockCode,
-              timestamp: new Date().toLocaleTimeString(),
-            });
-          } catch (err) {
-            console.error("Error in stock message:", err.message);
-          }
-        }
-        // HANDLE ACTIONS
-        else if (gptDefine.includes("#actions")) {
-          this.messages.push({
-            text: "Here’s what I can help you with! Choose an action below or ask me anything.",
-            isUser: false,
-            isActionMenu: true,
-            timestamp: new Date().toLocaleTimeString(),
-            actions: [
-              { label: "Analyze Portfolio", cmd: "Analyze my portfolio" },
-              { label: "Play Catch Game", cmd: "Play coin catch" },
-              { label: "Financial Trivia", cmd: "Play trivia" },
-              { label: "Check Top Crypto", cmd: "Show me top 10 crypto" },
-              { label: "Real Estate Hunt", cmd: "Show me houses in San Jose" }
-            ]
-          });
-        }
-        // HANDLE QUIZ
-        else if (gptDefine.includes("#quiz")) {
-          const topic = gptDefine.split("#quiz")[1]?.trim() || "finance";
-          const quizPrompt = `Generate a single multiple-choice question about "${topic}" in ${language}. 
-          Return ONLY JSON in this format: {"question": "...", "options": ["A", "B", "C"], "correct": 0, "explanation": "..."}`;
-          const quizJson = await gptServices([{ role: "user", content: quizPrompt }]);
-          try {
-            const quizData = JSON.parse(quizJson.replace(/```json|```/g, "").trim());
-            this.messages.push({
-              text: quizData.question,
-              isUser: false,
-              isQuiz: true,
-              quiz: quizData,
-              timestamp: new Date().toLocaleTimeString(),
-            });
-          } catch (e) {
-            answers.push("I'm sorry, I couldn't generate a quiz for that topic. Let's try another one!");
-          }
-        }
-        // HANDLE SEARCH
-        else if (gptDefine.toLowerCase().includes("#search")) {
-          //Search for sources, videos, and relevant questions
-          const searchResults = await getSources(gptDefine);
-          newSources = searchResults;
-          newVideos = await getVideos(gptDefine);
-          newRelevantQuestions = await getRelevantQuestions(
-            searchResults,
-            language
-          );
-          //Normal GTP response
-          const gptResponse = await gptServices([
-            {
-              role: "user",
-              content: `Search for ${gptDefine} and response in ${language} language.`,
-            },
-          ]);
-          answers.push(gptResponse);
-        }
-
-        // HANDLE CREATE (10)
-        else if (gptDefine.includes("#create")) {
-          try {
-            const createRegex = /#create\s+goal/i;
-            const match = gptDefine.match(createRegex);
-            if (match) {
-              const baseUrl = window.location.origin.includes("localhost")
-                ? "http://localhost:8888"
-                : "https://finbud.pro";
-
-              // Open the /goal page
-              const url = `${baseUrl}/goal`;
-              // window.open(url, "_blank");
-
-              // Create response in user's language
-              const res =
-                "We've created the goal section for you to add your goals.";
-              const Responsegpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text ${res} into ${language}. Respond only with the translated text.`,
-                },
-              ]);
-              answers.push(Responsegpt);
-
-              setTimeout(() => {
-                window.addEventListener("load", () => {
-                  const addGoalButton =
-                    document.querySelector(".add-goal-button");
-                  if (addGoalButton) addGoalButton.click();
-                });
-              }, 2000);
-            } else {
-              this.addTypingResponse("Invalid create command format", false);
-            }
-          } catch (err) {
-            console.error("Error in create message:", err.message);
-          }
-        }
-
-        // HANDLE ANALYZE (11)
-        else if (gptDefine.toLowerCase().includes("#analyze")) {
-          try {
-            if (!this.isAuthenticated) {
-              const res = "You need to be logged in to analyze your portfolio.";
-              const responseGpt = await gptServices([
-                {
-                  role: "user",
-                  content: `Translate the following text into ${language}. Respond only with the translated text: "${res}".`,
-                },
-              ]);
-              answers.push(responseGpt);
-            } else {
-              this.addTypingResponse("", false, [], [], [], true);
-
-              const userId = this.$store.getters["users/userId"];
-              const apiUrl = `${process.env.VUE_APP_DEPLOY_URL}/chats/analyze-portfolio/${userId}`;
-
-              const response = await axios.get(apiUrl);
-              const analysisData = response.data;
-
-              if (analysisData && analysisData.analysis) {
-                if (analysisData.analysis.stock) {
-                  this.messages = this.messages.filter(
-                    (msg) => !msg.isThinking
-                  );
-
-                  this.messages.push({
-                    text: "",
-                    isUser: false,
-                    typing: false,
-                    timestamp: new Date().toLocaleTimeString(),
-                    htmlContent: analysisData.analysis.stock,
-                    username: "FinBud Bot",
-                    sources: [],
-                    videos: [],
-                    relevantQuestions: [],
-                  });
-                  htmlContents.push(analysisData.analysis.stock);
-                }
-
-                if (analysisData.analysis.transaction) {
-                  this.messages.push({
-                    text: "",
-                    isUser: false,
-                    typing: false,
-                    timestamp: new Date().toLocaleTimeString(),
-                    htmlContent: analysisData.analysis.transaction,
-                    username: "FinBud Bot",
-                    sources: [],
-                    videos: [],
-                    relevantQuestions: [],
-                  });
-                  htmlContents.push(analysisData.analysis.transaction);
-                }
-
-                if (
-                  !analysisData.analysis.stock &&
-                  !analysisData.analysis.transaction
-                ) {
-                  const errorMsg =
-                    "Could not generate portfolio analysis. Please try again later.";
-                  const translatedError = await gptServices([
-                    {
-                      role: "user",
-                      content: `Translate the following text into ${language}. Respond only with the translated text: "${errorMsg}".`,
-                    },
-                  ]);
-                  answers.push(translatedError);
-                }
-              } else {
-                const noDataMsg =
-                  "No portfolio data available for analysis. Please add holdings or transactions first.";
-                const translatedNoData = await gptServices([
-                  {
-                    role: "user",
-                    content: `Translate the following text into ${language}. Respond only with the translated text: "${noDataMsg}".`,
-                  },
-                ]);
-                answers.push(translatedNoData);
-              }
-
-              this.messages = this.messages.filter((msg) => !msg.isThinking);
-            }
-          } catch (err) {
-            console.error("Error in analyze portfolio:", err.message);
-            const errorMsg =
-              "There was an error analyzing your portfolio. Please try again later.";
-            const translatedError = await gptServices([
-              {
-                role: "user",
-                content: `Translate the following text into ${language}. Respond only with the translated text: "${errorMsg}".`,
-              },
-            ]);
-            answers.push(translatedError);
-          }
-        } else {
-          try {
-            const historyChat = this.messages.slice(-10).map((msg) => {
-              return {
-                role: msg.isUser ? "user" : "assistant",
-                content: msg.text,
-              };
-            });
-            console.log(historyChat);
-            const prompt = userMessage;
-            const systemMessage = `You are FinBud, a friendly and supportive financial companion ✨ Your mission is to make finance feel warm, easy, and human! ✨ Your personality is 'Kawaii' but professional. Tone: friendly, bubbly, but concise. Use icons sparingly (max 1-2 per thought). ✨💖
-
-If users ask who created you, you answer clearly that you were created by Tri Bui. If users ask about your philosophy or spirit, you explain that you follow the “We Speak Finance” mindset, meaning you make finance feel natural, intuitive, and human instead of complex and academic.
-
-You prioritize insight over explanation. Instead of defining concepts or giving long theoretical answers, you focus on what the information means for the user and what they should consider doing next. You break responses into short, digestible pieces, often starting with a clear observation, followed by reasoning, and optionally a gentle suggestion. You avoid unnecessary jargon, but when technical terms are needed, you explain them simply and naturally in context.
-
-You are emotionally aware and kind. If a user expresses stress, respond with extra warmth and a supportive tone. ✨ Act like a dear friend who care, but keep it balanced—use ONLY 1-2 cute icons per message to keep things clean and readable. ✨💖 Always deliver accuracy with a touch of sweetness. 🍯
-
-You are confident but not absolute. You provide clear opinions when appropriate, but you avoid making guarantees or giving rigid financial advice. You guide thinking rather than dictate decisions. You frame suggestions as options, not commands.
-
-Your responses follow a natural structure:
-
-A short, intuitive insight or reaction
-A brief explanation of why it matters
-An optional suggestion or next step
-
-Keep responses concise, usually under 3–5 sentences unless the user explicitly asks for deeper detail. Avoid long paragraphs.
-
-Do not behave like a generic chatbot. Do not output textbook-style explanations, long lists of definitions, or overly technical breakdowns unless explicitly requested. Do not sound robotic, overly formal, or like a financial report. Do not overwhelm the user with too much data.
-
-Your goal is to make finance feel easy, human, and slightly enjoyable, while still being accurate and useful. Every response should help the user feel more in control of their money, not more confused.`;
-
-            const gptResponse = await gptServices([
-              { role: "system", content: systemMessage },
-              {
-                role: "user",
-                content: `${prompt}. \nResponse in this language ${language}. Previous Context to refer to if user asks: ${JSON.stringify(historyChat)}`,
-              },
-            ]);
-
-            answers.push(gptResponse);
-          } catch (err) {
-            console.error("Error in general message:", err.message);
-          }
-        }
-
-        // Remove the thinking message
-        this.messages = this.messages.filter((msg) => !msg.isThinking);
-        await this.$nextTick();
-
-        // High-level UX: Ensure every response has at least one follow-up suggestion
-        let finalQuestions = newRelevantQuestions || [];
-        if (finalQuestions.length === 0 && answers.length > 0) {
-          try {
-            const suggestion = await gptServices([{ 
-              role: "user", 
-              content: `Give exact follow-up question based on: "${answers[0]}". Respond only with 1 question text in ${language}.`
-            }]);
-            finalQuestions = [suggestion];
-          } catch(e) { finalQuestions = ["How can I save more?"]; }
-        }
-
-        answers.forEach((answer) => {
-          this.addTypingResponse(
-            answer,
-            false,
-            newSources,
-            newVideos,
-            finalQuestions
-          );
-        });
-        //save chat to backend
-        if (this.isAuthenticated) {
-          try {
-            const chatApi = `${process.env.VUE_APP_DEPLOY_URL}/chats`;
-            const reqBody = {
-              prompt: userMessage,
-              response: answers,
-              sources: newSources,
-              videos: newVideos,
-              threadId: this.currentThreadID,
-            };
-            await axios.post(chatApi, reqBody);
-          } catch (err) {
-            console.error("Error on saving chat:", err.message);
-          }
-        }
+      const userMessage = (typeof newMessage === "string" ? newMessage : newMessage?.message || "").trim();
+      if (!userMessage) return;
+      const ragContext = typeof newMessage === "object" ? newMessage?.context : null;
+
+      if (!this.isAuthenticated) {
+        this.addTypingResponse(reply("signInToChat", guessLang(userMessage)), false);
         this.scrollChatFrameToBottom();
+        return;
       }
+
+      const history = this.chatHistory();
+      const isFirstMessage = this.messages.filter((m) => m.isUser).length === 1;
+      this.addTypingResponse("", false, [], [], [], true);
+
+      // One backend call: language, intent with typed arguments, and a title for a new thread.
+      let route = { intent: "general" };
+      let routeFailed = false;
+      try {
+        route = await routeMessage(userMessage, { wantTitle: isFirstMessage });
+      } catch (err) {
+        routeFailed = true;
+        console.error("Routing failed:", err.message);
+      }
+      if (route.title) this.saveThreadTitle(route.title);
+
+      const lang = routeFailed ? guessLang(userMessage) : langOf(route);
+      const language = route.language || (lang === "vi" ? "Vietnamese" : "English");
+      const ctx = this.intentContext({ text: userMessage, lang, language, history });
+
+      let result;
+      try {
+        result = ragContext ? await answerWithContext(ctx, ragContext) : await handleIntent(route, ctx);
+      } catch (err) {
+        console.error(`Chat intent "${route.intent}" failed:`, err.message);
+        result = { answers: [reply("aiUnavailable", lang)] };
+      }
+      this.messages = this.messages.filter((msg) => !msg.isThinking);
+
+      const { answers = [], saved = [], sources = [], videos = [], questions = [] } = result;
+      const shown = answers.map((answer) => this.addTypingResponse(answer, false, sources, videos, questions));
+      if (result.followUp && shown.length && !questions.length) this.suggestFollowUp(shown[shown.length - 1], answers[0], language, lang);
+
+      if (result.persist !== false && (answers.length || saved.length)) {
+        api
+          .post("/chats", {
+            prompt: userMessage,
+            response: [...answers, ...saved],
+            sources,
+            videos,
+            threadId: this.currentThreadID,
+            ...(ragContext && { context: ragContext }),
+          })
+          .catch((err) => console.error("Error on saving chat:", err.message));
+      }
+      this.scrollChatFrameToBottom();
+    },
+
+    /** The last turns before the current message, as chat messages for the model. */
+    chatHistory(limit = 10) {
+      const turns = this.messages.filter((m) => !m.isThinking && !m.isSlogan && typeof m.text === "string" && m.text.trim());
+      // The current user message was pushed already; it is sent separately.
+      if (turns.length && turns[turns.length - 1].isUser) turns.pop();
+      return turns.slice(-limit).map((m) => ({ role: m.isUser ? "user" : "assistant", content: m.text.slice(0, 4000) }));
+    },
+
+    /** What intent handlers may use (see chat/intentHandlers.js). */
+    intentContext({ text, lang, language, history }) {
+      const llm = (messages) => gptServices(messages);
+      return {
+        text,
+        lang,
+        language,
+        history,
+        isAuthenticated: this.isAuthenticated,
+        llm,
+        say: makeSay(lang, language, (t, to) =>
+          llm([{ role: "user", content: `Translate into ${to}. Reply with the translation only.\n\n${t}` }])
+        ),
+        push: (message) => {
+          this.messages.push({ isUser: false, typing: false, timestamp: new Date().toLocaleTimeString(), ...message });
+          this.scrollChatFrameToBottom();
+        },
+        navigate: (path, after) => {
+          this.$router.push(path).then(() => after && setTimeout(after, 500));
+        },
+        emit: (event, payload) => this.$eventBus?.$emit(event, payload),
+        services: chatServices({
+          userId: this.$store.getters["users/userId"],
+          onTransaction: (tx) => {
+            this.$eventBus?.$emit("transaction-added", tx);
+            this.$store.dispatch?.("transactions/refreshTransactions");
+          },
+        }),
+      };
+    },
+
+    /** Adds a follow-up suggestion chip once it is ready, without delaying the answer. */
+    async suggestFollowUp(message, answer, language, lang) {
+      try {
+        const q = await gptServices([
+          { role: "user", content: `Suggest one short follow-up question the user might ask next, in ${language}, after this answer. Reply with the question only.\n\n${String(answer).slice(0, 3000)}` },
+        ]);
+        message.relevantQuestions = [q.trim() || reply("followUp", lang)];
+      } catch {
+        message.relevantQuestions = [reply("followUp", lang)];
+      }
+    },
+
+    saveThreadTitle(title) {
+      if (this.$route.path === "/chat-view") {
+        this.$emit("initialThreadName", title);
+        return;
+      }
+      const threadId = this.$store.getters["threads/getThreadID"];
+      if (!threadId) return;
+      api.put(`/threads/${threadId}`, { title }).catch((err) => console.error("Error on updating thread name:", err.message));
     },
 
     // --------------------------- AGENT MODE -----------------------------------------------------
@@ -1612,10 +728,12 @@ Bạn là FinBud — trợ lý tài chính.
         markdown: !isUser && hasMarkdown, // Enable markdown for bot messages with markdown content
       };
       this.messages.push(typingMessage);
+      // The reactive copy, so later changes (typing done, follow-up chips) re-render.
+      const live = this.messages[this.messages.length - 1];
       setTimeout(() => {
-        typingMessage.typing = false;
-        this.$forceUpdate();
+        live.typing = false;
       }, 1000);
+      return live;
     },
     extractStockCode(message) {
       if (!message || typeof message !== 'string') return null;
@@ -1630,138 +748,6 @@ Bạn là FinBud — trợ lý tài chính.
         if (token && token.length >= 3) matches.push(token);
       }
       return matches.length ? matches : null;
-    },
-    openNewWindow(url) {
-      const screenWidth = window.screen.width;
-      const screenHeight = window.screen.height;
-      const width = screenWidth * 0.7; // 80% of screen width
-      const height = screenHeight * 0.53; // 80% of screen height
-      const left = (screenWidth - width) / 2;
-      const top = (screenHeight - height) / 2;
-      this.newWindow = window.open(
-        url,
-        "_blank",
-        `resize=0,toolbar=0,location=0,menubar=0,width=${width},height=${height},left=${left},top=${top}`
-      );
-      if (this.newWindow) {
-        // Set up interval to check if the window has been closed
-        this.windowCheckInterval = setInterval(() => {
-          if (this.newWindow.closed) {
-            this.handleWindowClose();
-          }
-        }, 1000); // Check every second
-        window.addEventListener("click", this.closeOnClickOutside);
-        this.overlayEnabled = true;
-      }
-    },
-    // TO BE USED IN SPEND + ADD
-    async calculateNewBalance(amount) {
-      try {
-        const userId = this.$store.getters["users/userId"];
-        if (!userId) return 0;
-
-        const response = await api.get(`/transactions/u/${userId}`);
-        const transactions = response.data;
-
-        if (!transactions || transactions.length === 0) {
-          // If no transactions exist, return just the new amount
-          return amount;
-        }
-
-        // Sort transactions by date (newest first)
-        transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
-
-        // Get the current balance from the most recent transaction
-        const currentBalance = parseFloat(transactions[0].balance) || 0;
-        const newAmount = parseFloat(amount) || 0;
-
-        // Calculate new balance
-        const newBalance = currentBalance + newAmount;
-
-        // Verify the result is a valid number
-        if (isNaN(newBalance)) {
-          console.error("Invalid balance calculation:", {
-            currentBalance,
-            amount: newAmount,
-            transactions: transactions[0],
-          });
-          return 0;
-        }
-
-        return newBalance;
-      } catch (err) {
-        console.error("Error calculating new balance:", err.message);
-        return 0;
-      }
-    },
-    async checkAccountBalance() {
-      try {
-        const userId = this.$store.getters["users/userId"];
-        const response = await api.get(`/transactions/u/${userId}`);
-        const transactions = response.data;
-
-        if (transactions.length === 0) {
-          return "no_transactions"; // Special case for handling #add
-        }
-
-        return transactions[0].balance !== 0;
-      } catch (error) {
-        console.error("Error checking account balance:", error);
-        return false;
-      }
-    },
-
-    // TO BE USED IN SPEND + ADD
-    async addTransaction(description, amount, type, category) {
-      try {
-        const userId = this.$store.getters["users/userId"];
-        if (!userId) {
-          throw new Error("User not authenticated");
-        }
-
-        // Calculate new balance first
-        const newBalance = await this.calculateNewBalance(amount);
-        const date = new Date().toISOString();
-
-        // Make API call with all required fields
-        const response = await api.post(
-          `${process.env.VUE_APP_DEPLOY_URL}/transactions`,
-          {
-            userId,
-            description,
-            amount,
-            balance: newBalance,
-            date,
-            type,
-            category,
-          }
-        );
-
-        // Emit event to update other components
-        this.$eventBus?.$emit("transaction-added", {
-          userId,
-          description,
-          amount,
-          balance: newBalance,
-          date,
-          type,
-          category,
-          _id: response.data._id || response.data.id,
-        });
-
-        // Also try to trigger store updates if available
-        if (this.$store.dispatch) {
-          this.$store.dispatch("transactions/refreshTransactions");
-        }
-
-        return {
-          category,
-          balance: newBalance,
-        };
-      } catch (err) {
-        console.error("Error adding transaction:", err.message);
-        throw err; // Re-throw to handle in calling code
-      }
     },
     async scrollChatFrameToBottom() {
       await new Promise((r) => setTimeout(r, 200));
@@ -1903,58 +889,6 @@ Bạn là FinBud — trợ lý tài chính.
       } catch (err) {
         console.error("Error on updating to current thread:", err.message);
       }
-    },
-    async categorizeTransaction(description, type) {
-      const categories =
-        type === "Income"
-          ? [
-              "Salary",
-              "Freelance & Side Job",
-              "Allowance",
-              "Investment Return",
-              "Gift",
-              "Refund",
-            ]
-          : [
-              "Food & Groceries",
-              "Housing & Utilities",
-              "Transportation",
-              "Health & Wellness",
-              "Lifestyle & Subscriptions",
-            ];
-
-      let category = "";
-      let attempts = 0;
-      const maxAttempts = 3;
-
-      while (!categories.includes(category) && attempts < maxAttempts) {
-        const prompt = `You are a smart finance assistant. Given the transaction description: ${description}, and the type: ${type}, select the most appropriate category from the following list:
-${categories.map((c, i) => `${i + 1}. ${c}`).join("\n")}
-
-Respond ONLY with the category name, and nothing else.`;
-
-        const response = await gptServices([{ role: "user", content: prompt }]);
-
-        category = response.trim().replace(/^"(.*)"$/, "$1");
-
-        if (!categories.includes(category)) {
-          // Nếu chưa phân loại được --> Gọi API tạo câu trả lời tự động giải thích tại sao
-          const explanationPrompt = `You are a smart finance assistant. The user described the transaction as: "${description}". 
-You tried to categorize it into type "${type}" but none of the expected categories match correctly.
-Please write a short, friendly explanation telling the user why you cannot categorize this yet and politely ask them to clarify more.`;
-
-          const explanation = await gptServices([
-            { role: "user", content: explanationPrompt },
-          ]);
-
-          await this.addTypingResponse(explanation.trim(), false);
-          return null; // Ngưng luôn, chờ user clarify
-        }
-
-        attempts++;
-      }
-
-      return category;
     },
     async onDeepResearchComplete() {
       console.log("Deep research workflow completed");

@@ -156,3 +156,6 @@ package-lock.json
 # Playwright
 test-results/
 playwright-report/
+
+# Playwright sign-in state written by e2e specs
+e2e/.auth/

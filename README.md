@@ -22,7 +22,8 @@ Vue 3 · Node.js/Express · LangGraph · Model Context Protocol · MongoDB · Vi
 | **Quant engine** | BigNumber backtester (buy-and-hold, DCA, SMA crossover, take-profit / stop-loss) and risk metrics (drawdown periods, VaR/CVaR, Sharpe, Sortino, correlation). The LLM never does arithmetic. |
 | **SEC filings retrieval** | EDGAR client, section-aware chunking, BM25 plus optional embeddings fused with reciprocal rank fusion. Chunks and embeddings are stored in MongoDB, so each filing is fetched and embedded once. |
 | **Paper trading** | Orders fill at the server's price (never the client's), with position and order-size limits. |
-| Also | AI chat, Vietnamese market data, simulators, calculators, goals, FinCoin rewards, community threads, Plaid bank linking. |
+| **FinBud chat** | One routing call per message returns the language, an intent from a fixed list (price, chart, expense, buy, quiz, ...) and Zod-validated arguments; typed `#commands` skip the model. Fixed replies are localized in code, expenses are saved with a server-side running balance, and every model answer is sanitized before it is rendered. |
+| Also | Vietnamese market data, simulators, calculators, goals, FinCoin rewards, community threads, Plaid bank linking. |
 
 ## Architecture
 
@@ -95,17 +96,18 @@ Without a token only the public market-data tools are available.
 ## Testing and evals
 
 ```bash
-npm test                     # 102 backend tests: MongoDB in memory, scripted LLM, no API keys
-cd frontend && npx vitest run # 12 frontend unit tests
+npm test                     # 126 backend tests: MongoDB in memory, scripted LLM, no API keys
+cd frontend && npx vitest run # 37 frontend unit tests
 npm run e2e                  # browser tests of the real app (Playwright; run `npx playwright install chromium` once)
 npm run evals                # 42 research-agent eval cases against a real model (needs an LLM key)
 npm run evals:retrieval      # filing-search quality: recall@1, recall@3, MRR
+npm run evals:routing        # chat routing: intent, language and argument accuracy on 34 cases (needs an LLM key)
 ```
 
 The backend suite covers authentication and ownership rules, FinCoin rewards,
 the vendor relay, Plaid token handling, paper trading, the market gateway, the quant
 engine, grounding, filings retrieval, the MCP server (in memory and over HTTP with
-tokens), both agent graphs and the agent API.
+tokens), both agent graphs, the agent API and the chat router.
 
 `npm run evals` runs the research agent on [a fixed dataset](backend/evals/dataset.json)
 (42 cases in English and Vietnamese) with fixed market data and a synthetic 10-K, and
@@ -116,7 +118,9 @@ It writes `backend/evals/results/latest.md`.
 `npm run e2e` builds the Vue app and drives it in Chromium against the real API
 (in-memory MongoDB, scripted LLM, fixed market data): sign-in, a research run with
 its fact-check badge and citations, a portfolio proposal through approval to the
-fill and the audit log, and MCP token creation and revocation.
+fill and the audit log, MCP token creation and revocation, and the chat: a
+signed-out visitor, a general answer with a follow-up, two expenses with a running
+balance, a price with its chart, and a `#buy` command opening the simulator.
 
 CI runs unit, end-to-end and build checks on every push. The evals run weekly when
 an `ANTHROPIC_API_KEY` secret is set, and on demand.
@@ -149,6 +153,7 @@ backend/
     mcp/                     MCP tool registry, server, HTTP + stdio transports, tokens
     modules/market/          data gateway, providers, circuit breaker, bar store, key relay
     modules/llm/             provider-agnostic chat models, token budget, /api/llm
+    modules/assistant/       chat intent router (/api/assistant/route) and web search
     modules/filings/         SEC EDGAR client and hybrid retrieval
     modules/paper/           paper trading, guardrails, audit log
     quant/                   backtester, risk metrics, rebalance planner
@@ -157,9 +162,11 @@ backend/
   Endpoints/                 REST routes (auth, users, chat, goals, market, ...)
   Database_Schema/           Mongoose models
   tests/                     Vitest + supertest + mongodb-memory-server
-  evals/                     agent and retrieval evals, dataset, fixtures
+  evals/                     agent, retrieval and chat-routing evals, datasets, fixtures
 frontend/src/
   views/Agents/AgentsPage.vue  research timeline, approval card, MCP tokens
+  components/ChatPage/chat/    chat intent handlers, localized replies, escaped tables
+  utils/safeHtml.js            DOMPurify for everything rendered with v-html
   services/serverAI.js         all AI calls via the backend
   services/vendorApi.js        all vendor market data via the backend relay
 docs/                        architecture, deployment guide, roadmap

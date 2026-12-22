@@ -11,7 +11,7 @@
     <section
       v-if="report"
       class="report-body markdown-content"
-      v-html="renderedMarkdown"
+      v-html="clean(renderedMarkdown)"
     />
 
     <!-- Sources list (optional) -->
@@ -49,7 +49,7 @@ import TradingViewWidget from "../TradingViewWidget.vue";
 import SearchResult from "../ChatBot/SearchResult.vue";
 import Video from "../ChatBot/Video.vue";
 import { marked } from "marked";
-import { symbol } from "zod";
+import { sanitizeHtml } from "@/utils/safeHtml";
 
 export default {
   name: "DeepResearchResult",
@@ -106,6 +106,7 @@ export default {
     },
   },
   methods: {
+    clean: sanitizeHtml,
     emitQuestion(question) {
       this.$emit('question-click', question);
     },

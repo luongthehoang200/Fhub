@@ -86,11 +86,19 @@ transactionRoute
     validate(createSchema),
     asyncHandler(async (req, res) => {
       const { description, amount, date, type, category, balance } = req.body;
+      const userId = ownerFor(req);
+      // Without a client-supplied balance, the server carries the running balance
+      // forward from the user's latest transaction (the chat assistant relies on this).
+      let runningBalance = balance;
+      if (runningBalance === undefined) {
+        const latest = await Transaction.findOne({ userId }).sort({ date: -1, _id: -1 }).select("balance").lean();
+        runningBalance = Math.round(((Number(latest?.balance) || 0) + amount) * 100) / 100;
+      }
       const transaction = new Transaction({
-        userId: ownerFor(req),
+        userId,
         description,
         amount,
-        balance: balance ?? 0,
+        balance: runningBalance,
         type,
         date,
         category: category || "Other",

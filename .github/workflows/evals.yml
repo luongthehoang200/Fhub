@@ -36,6 +36,12 @@ jobs:
           EVAL_MIN_PASS_RATE: ${{ inputs.min_pass_rate || '0.8' }}
           LOG_LEVEL: warn
       - if: always() && steps.key.outputs.present == 'true'
+        name: Chat routing eval
+        run: npm run evals:routing | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LOG_LEVEL: warn
+      - if: always() && steps.key.outputs.present == 'true'
         run: cat backend/evals/results/latest.md >> "$GITHUB_STEP_SUMMARY"
       - if: always() && steps.key.outputs.present == 'true'
         uses: actions/upload-artifact@v4
