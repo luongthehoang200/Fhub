@@ -55,7 +55,7 @@
         <div
           v-else-if="htmlContent"
           :class="['message-content', { 'finbud-bot-bubble': !isUser }]"
-          v-html="htmlContent"
+          v-html="clean(htmlContent)"
         ></div>
         <div
           v-else-if="markdown"
@@ -64,7 +64,7 @@
             'markdown-content',
             { 'finbud-bot-bubble': !isUser },
           ]"
-          v-html="renderedMarkdown"
+          v-html="clean(renderedMarkdown)"
         ></div>
         <div
           v-else
@@ -79,7 +79,7 @@
             <span class="dot"></span>
           </div>
           <template v-else>
-            <p v-html="displayedText"></p>
+            <p v-html="clean(displayedText)"></p>
             <div
               v-if="!isUser && financeCard && financeCard.symbol && !mentorParts"
               class="finance-mini-card"
@@ -212,6 +212,7 @@
 import SearchResult from "../components/ChatBot/SearchResult.vue";
 import Video from "../components/ChatBot/Video.vue";
 import { marked } from "marked"; // Import the marked library
+import { sanitizeHtml } from "@/utils/safeHtml";
 
 export default {
   name: "MessageComponent",
@@ -432,6 +433,8 @@ export default {
     },
   },
   methods: {
+    // Model output is untrusted: everything rendered with v-html is sanitized.
+    clean: sanitizeHtml,
     startTypingEffect() {
       // Reset the progress
       this.textProgress = 0;
@@ -1125,7 +1128,7 @@ tr:nth-child(odd) {
 }
 
 /* Responsive Data Table Styles */
-.responsive-table-wrapper {
+:deep(.responsive-table-wrapper) {
   width: 100%;
   overflow-x: auto;
   border-radius: 12px;
@@ -1134,7 +1137,7 @@ tr:nth-child(odd) {
   -webkit-overflow-scrolling: touch;
 }
 
-.finbud-data-table {
+:deep(.finbud-data-table) {
   width: 100%;
   border-collapse: collapse;
   background: white;
@@ -1142,7 +1145,7 @@ tr:nth-child(odd) {
   min-width: 600px; /* Force minimum width to enable scrolling */
 }
 
-.finbud-data-table th {
+:deep(.finbud-data-table th) {
   background: #F8FAFC;
   padding: 12px 16px;
   text-align: left;
@@ -1152,28 +1155,42 @@ tr:nth-child(odd) {
   white-space: nowrap;
 }
 
-.finbud-data-table td {
+:deep(.finbud-data-table td) {
   padding: 12px 16px;
   border-bottom: 1px solid #F1F5F9;
   color: #1E293B;
   vertical-align: middle;
 }
 
-.finbud-data-table tr:hover {
+:deep(.finbud-data-table tr:hover) {
   background: #F1F5F9;
 }
 
-.finbud-data-table img {
+:deep(.finbud-data-table img) {
   vertical-align: middle;
   margin-right: 10px;
   border-radius: 50%;
 }
 
-.table-title {
+:deep(.table-title) {
   font-weight: 900;
   font-size: 1.25rem;
   color: #1E293B;
   margin-bottom: 12px;
+}
+
+:deep(.finbud-data-table td.up) {
+  color: #059669;
+}
+
+:deep(.finbud-data-table td.down) {
+  color: #DC2626;
+}
+
+:deep(.table-note) {
+  font-size: 0.85rem;
+  color: #64748B;
+  margin: -6px 0 10px;
 }
 
 /* Action Menu Styles */
