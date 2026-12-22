@@ -152,3 +152,7 @@ package-lock.json
 .babel-cache
 .cache-loader/
 
+
+# Playwright
+test-results/
+playwright-report/
