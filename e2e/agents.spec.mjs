@@ -3,9 +3,11 @@ import { test, expect } from "@playwright/test";
 test.describe.configure({ mode: "serial" });
 
 async function signIn(page) {
+  // A new user per test: no positions or audit rows left over from earlier runs or retries.
+  const { email, password } = await (await page.request.post("http://localhost:8890/__e2e/users")).json();
   await page.goto("/login?redirect=/agents");
-  await page.locator("#username").fill("e2e@example.com");
-  await page.locator("#password").fill("Passw0rd!x");
+  await page.locator("#username").fill(email);
+  await page.locator("#password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/agents/);
   await expect(page.getByRole("heading", { name: "AI Agents" })).toBeVisible();
