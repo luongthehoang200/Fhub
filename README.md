@@ -95,8 +95,9 @@ Without a token only the public market-data tools are available.
 ## Testing and evals
 
 ```bash
-npm test                     # 101 backend tests: MongoDB in memory, scripted LLM, no API keys
-cd frontend && npx vitest run
+npm test                     # 102 backend tests: MongoDB in memory, scripted LLM, no API keys
+cd frontend && npx vitest run # 12 frontend unit tests
+npm run e2e                  # browser tests of the real app (Playwright; run `npx playwright install chromium` once)
 npm run evals                # 42 research-agent eval cases against a real model (needs an LLM key)
 npm run evals:retrieval      # filing-search quality: recall@1, recall@3, MRR
 ```
@@ -110,8 +111,15 @@ tokens), both agent graphs and the agent API.
 (42 cases in English and Vietnamese) with fixed market data and a synthetic 10-K, and
 scores tool choice, required and forbidden content (including prompt-injection
 probes in the news), grounding, latency and tokens.
-It writes `backend/evals/results/latest.md`. CI runs the tests on every push. The
-evals workflow is manual because it costs tokens.
+It writes `backend/evals/results/latest.md`.
+
+`npm run e2e` builds the Vue app and drives it in Chromium against the real API
+(in-memory MongoDB, scripted LLM, fixed market data): sign-in, a research run with
+its fact-check badge and citations, a portfolio proposal through approval to the
+fill and the audit log, and MCP token creation and revocation.
+
+CI runs unit, end-to-end and build checks on every push. The evals run weekly when
+an `ANTHROPIC_API_KEY` secret is set, and on demand.
 
 ## Environment variables
 

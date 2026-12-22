@@ -1,8 +1,10 @@
 name: agent evals
 
-# Runs the research-agent eval set against a real model. Manual, because it
-# costs tokens. Needs an ANTHROPIC_API_KEY (or other provider) repository secret.
+# Runs the research-agent eval set against a real model: weekly, and on demand.
+# Needs an ANTHROPIC_API_KEY repository secret; without it the run is skipped.
 on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
   workflow_dispatch:
     inputs:
       min_pass_rate:
@@ -22,11 +24,24 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --ignore-scripts --legacy-peer-deps
-      - run: npm run evals
+      - name: Check for an API key
+        id: key
+        run: echo "present=${{ secrets.ANTHROPIC_API_KEY != '' }}" >> "$GITHUB_OUTPUT"
+      - if: steps.key.outputs.present == 'true'
+        run: npm ci --ignore-scripts --legacy-peer-deps
+      - if: steps.key.outputs.present == 'true'
+        run: npm run evals
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          EVAL_MIN_PASS_RATE: ${{ inputs.min_pass_rate }}
+          EVAL_MIN_PASS_RATE: ${{ inputs.min_pass_rate || '0.8' }}
           LOG_LEVEL: warn
-      - if: always()
+      - if: always() && steps.key.outputs.present == 'true'
         run: cat backend/evals/results/latest.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always() && steps.key.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: backend/evals/results/
+          retention-days: 90
+      - if: steps.key.outputs.present != 'true'
+        run: echo "ANTHROPIC_API_KEY secret not set; skipping evals." >> "$GITHUB_STEP_SUMMARY"

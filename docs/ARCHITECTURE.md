@@ -143,6 +143,11 @@ Backtests and paper fills use `bignumber.js`. A 30% take-profit triggers at exac
   guardrail blocking without network calls.
 - **Real infrastructure where it matters.** MCP over HTTP is tested with the real MCP
   client against a listening server. MongoDB runs in memory as a replica set.
+- **MongoDB checkpointer.** A test pauses a portfolio run on one saver instance
+  and resumes it from a fresh one, against a real MongoDB, as after a restart. The
+  saver bundles MongoDB driver v7 while Mongoose uses v6, so it gets its own client
+  (`agents/runtime.js`). The browser tests caught this before any deployment did.
+- **End-to-end** (`e2e/`, Playwright) drives the built Vue app against the real API.
 - **Evals** (`backend/evals/`) measure what unit tests can't: whether a real model
   chooses the right tools, stays grounded and ignores injected instructions.
 
