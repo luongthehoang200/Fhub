@@ -54,3 +54,32 @@ jobs:
           if grep -rEl "sk-[A-Za-z0-9_-]{20,}|dangerouslyAllowBrowser|x-access-token|X-RapidAPI-Key|X-MBX-APIKEY|api\.openai\.com|openrouter\.ai" dist; then
             echo "::error::Secret or direct vendor call found in the frontend bundle"; exit 1
           fi
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --legacy-peer-deps
+      - run: npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+        working-directory: frontend
+      - name: Cache MongoDB test binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}
+      - run: npx playwright install --with-deps chromium
+      - name: End-to-end tests (real app, in-memory MongoDB, scripted LLM)
+        run: npm run e2e
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            playwright-report/
+            e2e/screenshots/
+          retention-days: 14

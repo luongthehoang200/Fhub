@@ -76,9 +76,10 @@ router.post(
     preflight(req);
     const threadId = `research:${crypto.randomUUID()}`;
     const started = Date.now();
+    const checkpointer = getCheckpointer();
     await AgentRun.create({ threadId, userId: req.user._id, kind: "research", input: req.body.question });
     const toolset = await connectFhubTools({ userId: String(req.user._id), gateway: getMarketGateway() });
-    const graph = buildResearchGraph({ tools: toolset.tools, getModel: getChatModel, checkpointer: getCheckpointer() });
+    const graph = buildResearchGraph({ tools: toolset.tools, getModel: getChatModel, checkpointer });
     try {
       await streamGraph({
         req,
@@ -125,11 +126,12 @@ const proposeSchema = z.object({ instruction: z.string().trim().min(3).max(1000)
 async function portfolioGraphFor(req, threadId) {
   const userId = String(req.user._id);
   const gateway = getMarketGateway();
+  const checkpointer = getCheckpointer();
   const toolset = await connectFhubTools({ userId, gateway });
   const graph = buildPortfolioGraph({
     tools: toolset.tools,
     getModel: getChatModel,
-    checkpointer: getCheckpointer(),
+    checkpointer,
     executeOrder: (o) => executePaperOrder({ userId, gateway, runId: threadId, ...o }),
     audit: (kind, detail) => AuditLog.create({ userId, kind, runId: threadId, detail }).then(() => {}).catch(() => {}),
   });

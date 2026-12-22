@@ -12,7 +12,7 @@
           <img
             src="@/assets/facebookLogo.png"
             class="facebook-logo"
-            alt="Google Logo"
+            alt=""
           />
           Sign in with Facebook
         </span>
@@ -23,7 +23,7 @@
           <img
             src="@/assets/googleLogo.png"
             class="google-logo"
-            alt="Google Logo"
+            alt=""
           />
           Sign in with Google
         </span>
@@ -34,7 +34,7 @@
           <img
             src="@/assets/appleLogo.png"
             class="apple-logo"
-            alt="Google Logo"
+            alt=""
           />
           Sign in with Apple
         </span>

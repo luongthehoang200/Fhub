@@ -23,7 +23,7 @@ financial research platform. "Done" means built and covered by tests.
 
 **Phase 5: Paper-trading agent with human in the loop.** Proposals, rebalancing to target weights computed in code, guardrails checked in sequence, `interrupt()` approval with editable orders, re-check at fill time, audit log with a UI.
 
-**Phase 6: Evals and CI.** 101 backend tests, frontend tests, production build and bundle secret scan in CI; 42-case agent eval set (English and Vietnamese, filings, injection probes); manual evals workflow.
+**Phase 6: Evals and CI.** 102 backend tests, 12 frontend unit tests, Playwright end-to-end tests of the Agents page, production build and bundle secret scan in CI; 42-case agent eval set (English and Vietnamese, filings, injection probes) run weekly when an API key secret is set.
 
 **Phase 7: Ship (code side).** README, architecture notes, deployment guide, `render.yaml` Blueprint, `.env.example`.
 
@@ -39,4 +39,5 @@ financial research platform. "Done" means built and covered by tests.
 - Cross-encoder reranking for filings; hybrid retrieval scores from the eval with embeddings
 - Redis for rate limits, token budgets and the cache, once there is more than one API instance
 - Split the largest Vue components (ChatComponent, StockSimulatorPage) into composables
-- Scheduled eval runs with a pass-rate trend
+- Pass-rate trend chart from the weekly eval artifacts
+- End-to-end tests for the older pages (chat, simulator, goals)
