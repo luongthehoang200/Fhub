@@ -22,6 +22,7 @@
     "evals": "node backend/evals/run.js",
     "jobs:sync-bars": "node backend/src/jobs/syncBars.js",
     "evals:retrieval": "node backend/evals/retrieval.js",
+    "evals:routing": "node backend/evals/routing.js",
     "e2e:build": "cd frontend && VUE_APP_DEPLOY_URL=http://localhost:8890 vue-cli-service build",
     "e2e": "npm run e2e:build && playwright test"
   },
