@@ -63,6 +63,19 @@ describe("users can only touch their own data", () => {
     expect((await alice.agent.get(`/chats/t/${thread._id}`)).status).toBe(200);
   });
 
+  it("chats: a new thread lists no chats (200, not 404), oldest first once it has some", async () => {
+    const app = makeApp();
+    const alice = await loginAs(app);
+    const thread = await Thread.create({ userId: alice.user._id, title: "New" });
+    const empty = await alice.agent.get(`/chats/t/${thread._id}`);
+    expect(empty.status).toBe(200);
+    expect(empty.body).toEqual([]);
+    await Chat.create({ prompt: "second", response: ["b"], threadId: thread._id, creationDate: new Date("2026-01-02") });
+    await Chat.create({ prompt: "first", response: ["a"], threadId: thread._id, creationDate: new Date("2026-01-01") });
+    const list = await alice.agent.get(`/chats/t/${thread._id}`);
+    expect(list.body.map((c) => c.prompt)).toEqual(["first", "second"]);
+  });
+
   it("threads: only the title can be edited", async () => {
     const app = makeApp();
     const alice = await loginAs(app);

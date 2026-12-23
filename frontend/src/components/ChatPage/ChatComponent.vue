@@ -960,6 +960,9 @@ Bạn là FinBud — trợ lý tài chính.
         this.isLoadingMessages = false;
       } catch (err) {
         console.error("Error on updating to current thread:", err.message);
+        if (this.messages.length === 0) this.pushSloganMessage();
+      } finally {
+        this.isLoadingMessages = false;
       }
     },
     async onDeepResearchComplete() {
