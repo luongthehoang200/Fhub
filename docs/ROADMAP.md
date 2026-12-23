@@ -23,9 +23,9 @@ financial research platform. "Done" means built and covered by tests.
 
 **Phase 5: Paper-trading agent with human in the loop.** Proposals, rebalancing to target weights computed in code, guardrails checked in sequence, `interrupt()` approval with editable orders, re-check at fill time, audit log with a UI.
 
-**Phase 6: Evals and CI.** 126 backend tests, 37 frontend unit tests, Playwright end-to-end tests of the Agents page and the chat, production build and bundle secret scan in CI; 42-case agent eval set (English and Vietnamese, filings, injection probes) run weekly when an API key secret is set.
+**Phase 6: Evals and CI.** 130 backend tests, 43 frontend unit tests, Playwright end-to-end tests of the Agents page and the chat, production build and bundle secret scan in CI; 42-case agent eval set (English and Vietnamese, filings, injection probes) run weekly when an API key secret is set.
 
-**Chat rework.** One routing call with typed, Zod-validated intents instead of three model calls and substring matching; handlers split out of the chat component and unit-tested; expenses saved with a server-side running balance; real web search instead of mock sources; DOMPurify on every `v-html`; 34-case routing eval.
+**Chat rework.** One routing call with typed, Zod-validated intents instead of three model calls and substring matching; handlers split out of the chat component and unit-tested; expenses saved with a server-side running balance; real web search instead of mock sources; DOMPurify on every `v-html`; 34-case routing eval. Free-text answers stream token by token over SSE (`/api/llm/chat/stream`) into a live message, with a browser test that watches them arrive.
 
 **Phase 7: Ship (code side).** README, architecture notes, deployment guide, `render.yaml` Blueprint, `.env.example`.
 
@@ -43,4 +43,3 @@ financial research platform. "Done" means built and covered by tests.
 - Split StockSimulatorPage (2,900 lines) the way the chat's intent handlers were split out
 - Pass-rate trend chart from the weekly eval artifacts
 - End-to-end tests for the simulator and goals pages
-- Stream chat answers token by token over SSE, like the agents

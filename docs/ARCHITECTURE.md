@@ -160,6 +160,20 @@ three before dispatch, one to translate the reply and one for a follow-up
 suggestion. `npm run evals:routing` measures intent, language and argument accuracy
 on 34 labelled messages.
 
+**Streaming answers.** Free-text answers (general questions, definitions, search
+and RAG answers) stream from `POST /api/llm/chat/stream` as Server-Sent Events:
+`delta {text}` for each piece, then `done {text}` with the whole answer, or
+`error {message}`. Login, validation and the token budget are checked before the
+stream opens, so those failures are ordinary JSON errors with a status code. The
+model call gets an `AbortSignal` tied to the connection, so closing the tab stops
+generation, and the tokens used up to that point still count. On the client, the
+first piece replaces the thinking dots with a live bubble; the chat is saved only
+after `done`, so a thread never stores half an answer. Switching threads or
+leaving the page aborts the stream. If streaming fails before any text arrives for
+a reason other than login, budget or "no AI configured" (a proxy that buffers or
+blocks SSE, say), the handler falls back to one ordinary call. Quiz generation
+still uses one JSON call, since half a JSON object is not useful to show.
+
 ## 9. Testing strategy
 
 - **Deterministic agent tests.** `tests/helpers/fakes.js` provides `ScriptedChatModel`,
