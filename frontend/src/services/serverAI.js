@@ -3,6 +3,7 @@
 // (Anthropic, OpenAI, Gemini, ...), enforces login, rate limits and a daily
 // token budget.
 import api from "@/utils/api";
+import { postSse } from "@/utils/sse";
 
 const clampTokens = (n) => Math.min(8192, Math.max(16, Number(n) || 2048));
 
@@ -23,6 +24,36 @@ export async function llmChat({ system, messages, tier = "fast", json = false, m
     ...(images?.length ? { images } : {}),
   });
   return data;
+}
+
+/**
+ * Same request as llmChat, streamed: onDelta(piece, soFar) runs for each piece
+ * of the answer as the model writes it. Resolves with the whole answer.
+ * @returns {Promise<string>}
+ */
+export async function llmChatStream({ system, messages, tier = "fast", maxTokens = 2048, temperature = 0.4 } = {}, onDelta = () => {}, signal) {
+  let text = "";
+  let finished = false;
+  let failure = null;
+  await postSse(
+    "/api/llm/chat/stream",
+    { ...(system ? { system } : {}), messages, tier, maxTokens: clampTokens(maxTokens), temperature },
+    (event, data) => {
+      if (event === "delta" && typeof data?.text === "string") {
+        text += data.text;
+        onDelta(data.text, text);
+      } else if (event === "done") {
+        finished = true;
+        if (typeof data?.text === "string") text = data.text;
+      } else if (event === "error") {
+        failure = data?.message || "AI service temporarily unavailable. Please try again.";
+      }
+    },
+    signal
+  );
+  if (failure) throw new Error(failure);
+  if (!finished) throw new Error("The answer was cut off. Please try again.");
+  return text;
 }
 
 /** One-shot prompt -> text. */

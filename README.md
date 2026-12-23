@@ -96,8 +96,8 @@ Without a token only the public market-data tools are available.
 ## Testing and evals
 
 ```bash
-npm test                     # 126 backend tests: MongoDB in memory, scripted LLM, no API keys
-cd frontend && npx vitest run # 37 frontend unit tests
+npm test                     # 130 backend tests: MongoDB in memory, scripted LLM, no API keys
+cd frontend && npx vitest run # 43 frontend unit tests
 npm run e2e                  # browser tests of the real app (Playwright; run `npx playwright install chromium` once)
 npm run evals                # 42 research-agent eval cases against a real model (needs an LLM key)
 npm run evals:retrieval      # filing-search quality: recall@1, recall@3, MRR

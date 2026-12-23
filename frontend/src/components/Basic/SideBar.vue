@@ -205,7 +205,6 @@ export default {
         newThread.creationDate = new Date();
         this.threads.unshift(newThread);
         this.selectThread(0);
-        this.$router.push({ name: 'Chat', params: { threadId: newThread.id } });
       } catch (err) {
         console.error("Error on adding new thread:", err);
       }
@@ -239,7 +238,6 @@ export default {
           this.currentThread = {};
           this.messages = [];
           this.$store.commit("threads/setThreadID", "");
-          this.$router.push({ name: 'Chat' });
         }
         await axios.delete(`${process.env.VUE_APP_DEPLOY_URL}/chats/t/${threadId}`);
         await axios.delete(`${process.env.VUE_APP_DEPLOY_URL}/threads/${threadId}`);
@@ -267,8 +265,7 @@ export default {
         await Promise.all(threadIds.map(id => {
           return axios.delete(`${process.env.VUE_APP_DEPLOY_URL}/threads/${id}`);
         }));
-        
-        this.$router.push({ name: 'Chat' });
+
         toast.success("All chats cleared!");
       } catch (err) {
         console.error("Error on deleting all threads:", err);

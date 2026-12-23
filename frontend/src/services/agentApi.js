@@ -1,48 +1,15 @@
 // Client for Fhub's LangGraph agents (/api/agents) and MCP tokens (/mcp/tokens).
 import api, { API_BASE_URL } from "@/utils/api";
+import { postSse } from "@/utils/sse";
 
 /**
  * POSTs to an agent endpoint and reads the Server-Sent Events stream.
- * EventSource only supports GET, so this parses the stream from fetch().
  * @param {string} path e.g. "/api/agents/research"
  * @param {object} body
  * @param {(event: string, data: any) => void} onEvent
  * @param {AbortSignal} [signal]
  */
-export async function streamAgent(path, body, onEvent, signal) {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok || !res.body) {
-    let message = `Request failed (${res.status})`;
-    try {
-      message = (await res.json()).message || message;
-    } catch {
-      // not JSON
-    }
-    throw new Error(message);
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf("\n\n")) >= 0) {
-      const block = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      const event = /^event: (.+)$/m.exec(block)?.[1];
-      const data = /^data: (.*)$/m.exec(block)?.[1];
-      if (event && data !== undefined) onEvent(event, JSON.parse(data));
-    }
-  }
-}
+export const streamAgent = (path, body, onEvent, signal) => postSse(path, body, onEvent, signal);
 
 export const agentApi = {
   decide: (threadId, decision) => api.post(`/api/agents/portfolio/${encodeURIComponent(threadId)}/decision`, decision).then((r) => r.data),

@@ -70,8 +70,9 @@
           v-else
           :class="[
             'message-content',
-            { typing: typing, 'finbud-bot-bubble': !isUser },
+            { typing: typing, streaming: streaming, 'finbud-bot-bubble': !isUser },
           ]"
+          :aria-busy="streaming ? 'true' : null"
         >
           <div v-if="isThinking" class="thinking-animation">
             <span class="dot"></span>
@@ -234,6 +235,11 @@ export default {
       type: Boolean,
       default: false,
     },
+    // True while the answer is still arriving from the model (shows a caret).
+    streaming: {
+      type: Boolean,
+      default: false,
+    },
     timestamp: {
       type: String,
       default: "",
@@ -361,10 +367,6 @@ export default {
       return result.join("");
     },
     renderedMarkdown() {
-      console.log("renderedMarkdown called with:", {
-        markdown: this.markdown,
-        text: this.text,
-      });
       try {
         if (this.markdown && this.text) {
           // Configure marked options
@@ -385,12 +387,9 @@ export default {
             .replace(/`(.*?)`/g, "<code>$1</code>") // Inline code
             .replace(/\n/g, "<br>"); // Line breaks
 
-          console.log("Manual processed text:", processedText);
-
           // Try to use marked for more complex markdown
           try {
             const markedResult = marked(this.text);
-            console.log("Marked result:", markedResult);
             // If marked successfully processes the text and includes proper formatting, use it
             if (
               markedResult &&
@@ -398,7 +397,6 @@ export default {
                 markedResult.includes("<em>") ||
                 markedResult.includes("<h"))
             ) {
-              console.log("Using marked result");
               return markedResult;
             }
           } catch (markedError) {
@@ -409,10 +407,8 @@ export default {
           }
 
           // Return the manually processed text as fallback
-          console.log("Using manual processed text");
           return processedText;
         }
-        console.log("No markdown flag or text, returning original text");
         return this.text;
       } catch (error) {
         console.error("Error rendering markdown:", error);
@@ -436,19 +432,13 @@ export default {
     // Model output is untrusted: everything rendered with v-html is sanitized.
     clean: sanitizeHtml,
     startTypingEffect() {
-      // Reset the progress
+      clearInterval(this.typingTimer);
       this.textProgress = 0;
-
       const length = this.text.length;
       const typingSpeed = 5; // milliseconds per character
-      let currentLength = 0;
-
-      const interval = setInterval(() => {
-        currentLength++;
-        this.textProgress = currentLength;
-        if (currentLength >= length) {
-          clearInterval(interval); // Stop the interval when the full text is displayed
-        }
+      this.typingTimer = setInterval(() => {
+        this.textProgress += 1;
+        if (this.textProgress >= length) clearInterval(this.typingTimer);
       }, typingSpeed);
     },
     handleQuestionClick(question) {
@@ -459,6 +449,9 @@ export default {
     if (this.typing) {
       this.startTypingEffect();
     }
+  },
+  beforeUnmount() {
+    clearInterval(this.typingTimer);
   },
 };
 </script>
@@ -739,6 +732,30 @@ tr:nth-child(odd) {
   50% {
     opacity: 1;
     transform: translateY(-4px) scale(1.1);
+  }
+}
+
+.message-content.streaming p::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: currentColor;
+  opacity: 0.6;
+  animation: stream-caret 1s steps(2, start) infinite;
+}
+
+@keyframes stream-caret {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-content.streaming p::after {
+    animation: none;
   }
 }
 

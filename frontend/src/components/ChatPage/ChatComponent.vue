@@ -54,6 +54,7 @@
           :is-user="message.isUser"
           :text="message.text"
           :typing="message.typing"
+          :streaming="!!message.streaming"
           :is-thinking="message.isThinking"
           :htmlContent="message.htmlContent"
           :username="message.isUser ? displayName : 'FinBud Bot'"
@@ -193,7 +194,7 @@ import ThinkingProcess from "../ThinkingProcess.vue";
 import RagProcess from "./RagProcess.vue";
 // SERVICES + LIBRARY IMPORT
 import axios from "axios";
-import { gptServices } from "@/services/gptServices";
+import { gptServices, gptStream } from "@/services/gptServices";
 import { routeMessage, chatServices } from "@/services/assistantApi";
 import { handleIntent, answerWithContext } from "./chat/intentHandlers";
 import { reply, makeSay, langOf, guessLang } from "./chat/replies";
@@ -325,6 +326,8 @@ export default {
 		currentThreadID: {
 			immediate: true,
 			handler(newThreadID) {
+				// An answer still streaming belongs to the thread being left.
+				this.replyController?.abort();
 				if (
 					newThreadID !== null &&
 					newThreadID !== undefined &&
@@ -462,13 +465,23 @@ export default {
       try {
         result = ragContext ? await answerWithContext(ctx, ragContext) : await handleIntent(route, ctx);
       } catch (err) {
+        if (ctx.signal.aborted) return;
         console.error(`Chat intent "${route.intent}" failed:`, err.message);
         result = { answers: [reply("aiUnavailable", lang)] };
       }
+      if (ctx.signal.aborted) return;
       this.messages = this.messages.filter((msg) => !msg.isThinking);
 
       const { answers = [], saved = [], sources = [], videos = [], questions = [] } = result;
-      const shown = answers.map((answer) => this.addTypingResponse(answer, false, sources, videos, questions));
+      // Streamed answers are already on screen; attach sources to them instead of adding a copy.
+      const live = [...ctx.streamed];
+      const shown = answers.map((answer) => {
+        const i = live.findIndex((m) => m.text === answer);
+        if (i < 0) return this.addTypingResponse(answer, false, sources, videos, questions);
+        const [bubble] = live.splice(i, 1);
+        Object.assign(bubble, { sources, videos, relevantQuestions: questions });
+        return bubble;
+      });
       if (result.followUp && shown.length && !questions.length) this.suggestFollowUp(shown[shown.length - 1], answers[0], language, lang);
 
       if (result.persist !== false && (answers.length || saved.length)) {
@@ -486,6 +499,57 @@ export default {
       this.scrollChatFrameToBottom();
     },
 
+    /**
+     * Streams a free-text answer into a live bubble that replaces the thinking
+     * dots on the first piece. Falls back to one ordinary call when streaming is
+     * not possible (an old API, or a proxy that refuses the stream) before any
+     * text arrived. Resolves with the whole answer.
+     */
+    async streamAnswer(messages, signal, streamed, fallback) {
+      let bubble = null;
+      try {
+        const answer = await gptStream(
+          messages,
+          (piece, soFar) => {
+            if (signal.aborted) return;
+            if (!bubble) {
+              this.messages = this.messages.filter((m) => !m.isThinking);
+              this.messages.push({
+                text: soFar,
+                isUser: false,
+                typing: false,
+                streaming: true,
+                timestamp: new Date().toLocaleTimeString(),
+                username: "FinBud Bot",
+                sources: [],
+                videos: [],
+                relevantQuestions: [],
+              });
+              bubble = this.messages[this.messages.length - 1];
+            } else {
+              bubble.text = soFar;
+            }
+            this.scrollChatFrameToBottom();
+          },
+          { signal }
+        );
+        if (!bubble) return answer; // empty answer: shown the ordinary way
+        bubble.text = answer;
+        bubble.streaming = false;
+        streamed.push(bubble);
+        return answer;
+      } catch (err) {
+        if (bubble) {
+          this.messages = this.messages.filter((m) => m !== bubble);
+          throw err;
+        }
+        if (signal.aborted || err.name === "AbortError") throw err;
+        // 429 (budget) and 503 (no AI) would fail again; anything else gets one ordinary try.
+        if (err.status === 429 || err.status === 503 || err.status === 401) throw err;
+        return fallback(messages);
+      }
+    },
+
     /** The last turns before the current message, as chat messages for the model. */
     chatHistory(limit = 10) {
       const turns = this.messages.filter((m) => !m.isThinking && !m.isSlogan && typeof m.text === "string" && m.text.trim());
@@ -497,13 +561,21 @@ export default {
     /** What intent handlers may use (see chat/intentHandlers.js). */
     intentContext({ text, lang, language, history }) {
       const llm = (messages) => gptServices(messages);
+      // One controller per message: leaving the page or starting a new chat stops the answer.
+      this.replyController?.abort();
+      const controller = new AbortController();
+      this.replyController = controller;
+      const streamed = [];
       return {
         text,
         lang,
         language,
         history,
+        signal: controller.signal,
+        streamed,
         isAuthenticated: this.isAuthenticated,
         llm,
+        stream: (messages) => this.streamAnswer(messages, controller.signal, streamed, llm),
         say: makeSay(lang, language, (t, to) =>
           llm([{ role: "user", content: `Translate into ${to}. Reply with the translation only.\n\n${t}` }])
         ),
@@ -888,6 +960,9 @@ Bạn là FinBud — trợ lý tài chính.
         this.isLoadingMessages = false;
       } catch (err) {
         console.error("Error on updating to current thread:", err.message);
+        if (this.messages.length === 0) this.pushSloganMessage();
+      } finally {
+        this.isLoadingMessages = false;
       }
     },
     async onDeepResearchComplete() {
@@ -1039,6 +1114,9 @@ Bạn là FinBud — trợ lý tài chính.
       this.showRagProcess = false;
       this.ragStatus = "loading"; // Reset status for next use
     },
+  },
+  beforeUnmount() {
+    this.replyController?.abort();
   },
   mounted() {
     // Welcome is shown via hero + chips when messages are empty (see showWelcomeHero).

@@ -653,10 +653,8 @@ chatRoute.route('/chats/t/:threadId')
     try {
       const denied = await assertThreadAccess(req, threadId);
       if (denied) return res.status(denied.status).json({ message: denied.message });
-      let chats = await Chat.find({ "threadId": threadId });
-      if (!chats || chats.length === 0) {
-        return res.status(404).send("No chats with threadId: " + JSON.stringify(threadId) + " existed in database");
-      }
+      // A new thread has no chats yet: that is an empty list, not a missing resource.
+      const chats = await Chat.find({ "threadId": threadId }).sort({ creationDate: 1, _id: 1 });
       return res.status(200).json(chats);
     } catch (err) {
       return res.status(500).send("Unexpected error occurred when looking for chats with threadId: " + threadId + " in database: ");

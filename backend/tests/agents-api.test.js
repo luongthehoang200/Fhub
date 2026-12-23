@@ -122,6 +122,50 @@ describe("LLM relay (/api/llm)", () => {
     await agent.post("/api/llm/chat").send({ messages: [{ role: "user", content: "x" }], images: [{ mimeType: "image/png", data: "not base64!" }] }).expect(400);
   });
 
+  it("streams an answer as SSE deltas and counts the tokens", async () => {
+    let seen;
+    setModelFactory(() => new ScriptedChatModel({ respond: (messages) => { seen = messages; return "Save **20%** of what you earn."; } }));
+    const app = makeApp();
+    const { agent, user } = await loginAs(app);
+    const r = await agent
+      .post("/api/llm/chat/stream")
+      .send({ system: "Be kind.", messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }, { role: "user", content: "how much to save?" }] });
+    expect(r.status).toBe(200);
+    expect(r.headers["content-type"]).toMatch(/text\/event-stream/);
+    const events = sseEvents(r.text);
+    const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
+    expect(deltas.length).toBeGreaterThan(3);
+    expect(deltas.join("")).toBe("Save **20%** of what you earn.");
+    expect(events.at(-1)).toEqual({ event: "done", data: { text: "Save **20%** of what you earn." } });
+    expect(seen.map((m) => m.getType())).toEqual(["system", "human", "ai", "human"]);
+    const { tokensUsed } = await import("../src/modules/llm/budget.js");
+    expect(tokensUsed(user._id)).toBe(15);
+  });
+
+  it("checks the stream request before opening it", async () => {
+    const app = makeApp();
+    await (await import("supertest")).default(app).post("/api/llm/chat/stream").send({ messages: [{ role: "user", content: "hi" }] }).expect(401);
+    const { agent, user } = await loginAs(app);
+    await agent.post("/api/llm/chat/stream").send({ messages: [] }).expect(400);
+    await agent.post("/api/llm/chat/stream").send({ messages: [{ role: "user", content: "hi" }], json: true }).expect(400);
+    recordUsage(user._id, 10_000_000);
+    const over = await agent.post("/api/llm/chat/stream").send({ messages: [{ role: "user", content: "hi" }] });
+    expect(over.status).toBe(429);
+    expect(over.headers["content-type"]).toMatch(/json/);
+    setModelFactory(null);
+    await agent.post("/api/llm/chat/stream").send({ messages: [{ role: "user", content: "hi" }] }).expect(503);
+  });
+
+  it("reports a model failure inside the stream", async () => {
+    setModelFactory(() => new ScriptedChatModel({ respond: () => { throw new Error("provider down"); } }));
+    const app = makeApp();
+    const { agent } = await loginAs(app);
+    const r = await agent.post("/api/llm/chat/stream").send({ messages: [{ role: "user", content: "hi" }] });
+    expect(r.status).toBe(200);
+    const events = sseEvents(r.text);
+    expect(events).toEqual([{ event: "error", data: { message: "AI service temporarily unavailable. Please try again." } }]);
+  });
+
   it("is unavailable without a provider and requires login", async () => {
     setModelFactory(null);
     const app = makeApp();

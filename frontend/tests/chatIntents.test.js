@@ -146,6 +146,20 @@ describe("handleIntent", () => {
     expect(r.answers[0]).toMatch(/couldn't make a quiz/);
   });
 
+  it("streams free-text answers when the context can, but keeps quizzes as one JSON call", async () => {
+    const stream = vi.fn(async () => "streamed answer");
+    const { ctx } = fakeCtx({ stream });
+    for (const intent of ["general", "define", "search"]) {
+      expect((await handleIntent({ intent, term: "ETF" }, ctx)).answers).toEqual(["streamed answer"]);
+    }
+    expect((await answerWithContext(ctx, "ctx")).answers).toEqual(["streamed answer"]);
+    expect(stream).toHaveBeenCalledTimes(4);
+    expect(ctx.llm).not.toHaveBeenCalled();
+    await handleIntent({ intent: "quiz" }, ctx);
+    expect(ctx.llm).toHaveBeenCalledTimes(1);
+    expect(stream).toHaveBeenCalledTimes(4);
+  });
+
   it("treats unknown intents as general messages", async () => {
     const { ctx } = fakeCtx();
     expect((await handleIntent({ intent: "something_new" }, ctx)).answers).toEqual(["model answer"]);
