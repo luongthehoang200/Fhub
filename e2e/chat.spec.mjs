@@ -10,25 +10,33 @@ async function send(page, text) {
   await input(page).press("Enter");
 }
 
-const AUTH_FILE = "e2e/.auth/chat.json";
 // Contexts made by hand don't inherit `use` options from the config.
 const BASE_URL = "http://localhost:4173";
+let authFile;
 
-// Sign in once for the file (the login route allows 10 attempts per 15 minutes).
-test.beforeAll(async ({ browser }) => {
+// Sign in once per worker, as a user of its own: parallel copies of this file
+// (--repeat-each, retries) never share a login file, a balance or a thread list,
+// and the login route's limit of 10 attempts per 15 minutes is never reached.
+test.beforeAll(async ({ browser }, workerInfo) => {
+  authFile = `e2e/.auth/chat-${workerInfo.workerIndex}.json`;
   const page = await browser.newPage({ baseURL: BASE_URL });
+  const { email, password } = await (await page.request.post("http://localhost:8890/__e2e/users")).json();
   await page.goto("/login?redirect=/chat-view");
-  await page.locator("#username").fill("chat@example.com");
-  await page.locator("#password").fill("Passw0rd!x");
+  await page.locator("#username").fill(email);
+  await page.locator("#password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/chat-view");
-  await page.context().storageState({ path: AUTH_FILE });
+  await page.context().storageState({ path: authFile });
   await page.close();
 });
 
 async function openChat(browser) {
-  const context = await browser.newContext({ storageState: AUTH_FILE, baseURL: BASE_URL });
+  const context = await browser.newContext({ storageState: authFile, baseURL: BASE_URL });
   const page = await context.newPage();
+  page.threadErrors = [];
+  page.on("console", (m) => {
+    if (m.type() === "error" && /thread/i.test(m.text())) page.threadErrors.push(m.text());
+  });
   await page.goto("/chat-view");
   // A fresh thread, so messages from earlier runs don't reload mid-test.
   await page.getByRole("button", { name: "New Chat" }).click();
@@ -49,6 +57,27 @@ test("a general question gets an answer and a follow-up suggestion", async ({ br
   await expect(page.locator(".message-content strong", { hasText: "20%" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("How do I build an emergency fund?")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(".thinking-animation")).toHaveCount(0);
+});
+
+test("a long answer streams into one bubble and is saved once it is complete", async ({ browser }) => {
+  const page = await openChat(browser);
+  // A new thread loads cleanly: no thread errors and no endless loading.
+  expect(page.threadErrors).toEqual([]);
+  await send(page, "Walk me through budgeting step by step");
+  const live = page.locator(".message-content.streaming");
+  // Part of the answer is on screen while the rest is still being written.
+  await expect(live).toBeVisible({ timeout: 15_000 });
+  await expect(live).toContainText("Start with what comes in");
+  await page.screenshot({ path: "e2e/screenshots/chat-streaming.png" });
+  await expect(page.locator(".thinking-animation")).toHaveCount(0);
+  await expect(live).toHaveCount(0, { timeout: 15_000 });
+  const answer = page.locator(".message-wrapper:not(.user) .message-content", { hasText: "Start with what comes in each month." });
+  await expect(answer).toHaveCount(1);
+  await expect(answer).toContainText("adjust one thing at a time.");
+
+  // The saved thread holds the whole answer, not a partial one.
+  await page.reload();
+  await expect(page.locator(".message-wrapper:not(.user) .message-content", { hasText: "adjust one thing at a time." })).toHaveCount(1, { timeout: 15_000 });
 });
 
 test("an expense is saved on the server with a running balance", async ({ browser }) => {

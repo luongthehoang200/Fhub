@@ -25,6 +25,8 @@ const hasToolResult = (messages) => messages.some((m) => m.getType?.() === "tool
 setModelFactory(({ tier }) =>
   new ScriptedChatModel({
     tier,
+    // Streamed answers arrive a word at a time, slowly enough to see.
+    streamDelayMs: 40,
     respond: (messages, { system }) => {
       if (system.startsWith("You classify")) return JSON.stringify({ route: "deep", symbols: ["AAPL"] });
       if (system.startsWith("You plan")) return JSON.stringify({ tasks: [{ id: "t1", question: "Current AAPL price" }, { id: "t2", question: "AAPL valuation" }] });
@@ -45,7 +47,13 @@ setModelFactory(({ tier }) =>
         if (/price/i.test(msg)) return JSON.stringify({ ...lang, ...title, intent: "stock_price", symbol: "aapl" });
         return JSON.stringify({ ...lang, ...title, intent: "general" });
       }
-      if (system.startsWith("You are FinBud, a friendly")) return "Saving **20%** of your income is a solid start ✨";
+      if (system.startsWith("You are FinBud, a friendly")) {
+        const human = String([...messages].reverse().find((m) => m.getType?.() === "human")?.content ?? "");
+        if (/step by step/i.test(human)) {
+          return "Start with what comes in each month. Then list the bills you cannot skip, like rent and power. Put a fixed amount into savings right after payday, before anything else. Whatever is left is yours to spend, guilt free. Check it again at the end of the month and adjust one thing at a time.";
+        }
+        return "Saving **20%** of your income is a solid start ✨";
+      }
       if (!system) {
         const human = String([...messages].reverse().find((m) => m.getType?.() === "human")?.content ?? "");
         if (human.startsWith("Suggest one short follow-up")) return "How do I build an emergency fund?";
@@ -64,13 +72,6 @@ await new User({
   email: "e2e@example.com",
   accountData: { username: "e2e@example.com", password: "Passw0rd!x", priviledge: "user" },
   identityData: { displayName: "E2E User", firstName: "E2E" },
-}).save();
-
-// A second user for the chat spec: its own login rate-limit key and its own transactions.
-await new User({
-  email: "chat@example.com",
-  accountData: { username: "chat@example.com", password: "Passw0rd!x", priviledge: "user" },
-  identityData: { displayName: "Chat User", firstName: "Chat" },
 }).save();
 
 // Test-only (this file is never deployed): a fresh user per test, so tests can
