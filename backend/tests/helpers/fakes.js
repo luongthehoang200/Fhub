@@ -1,5 +1,6 @@
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
 
 /**
  * A chat model driven by a script, for deterministic agent tests.
@@ -7,9 +8,10 @@ import { AIMessage } from "@langchain/core/messages";
  * ctx: { call, tier, toolNames, system }.
  */
 export class ScriptedChatModel extends BaseChatModel {
-  constructor({ respond, tier = "fast", log = [] }) {
+  constructor({ respond, tier = "fast", log = [], streamDelayMs = 0 }) {
     super({});
     this.respond = respond;
+    this.streamDelayMs = streamDelayMs;
     this.tier = tier;
     this.log = log;
     this.boundTools = [];
@@ -18,7 +20,7 @@ export class ScriptedChatModel extends BaseChatModel {
     return "scripted";
   }
   bindTools(tools) {
-    const copy = new ScriptedChatModel({ respond: this.respond, tier: this.tier, log: this.log });
+    const copy = new ScriptedChatModel({ respond: this.respond, tier: this.tier, log: this.log, streamDelayMs: this.streamDelayMs });
     copy.boundTools = tools;
     return copy;
   }
@@ -30,6 +32,21 @@ export class ScriptedChatModel extends BaseChatModel {
     reply.usage_metadata ??= { input_tokens: 10, output_tokens: 5, total_tokens: 15 };
     this.log.push({ tier: this.tier, system: ctx.system.slice(0, 40), toolCalls: reply.tool_calls?.map((c) => c.name) ?? [] });
     return { generations: [{ message: reply, text: typeof reply.content === "string" ? reply.content : "" }] };
+  }
+  /** Streams a text reply word by word, the way providers send tokens. Usage arrives on the last chunk. */
+  async *_streamResponseChunks(messages, options, runManager) {
+    const { generations } = await this._generate(messages);
+    const reply = generations[0].message;
+    const content = typeof reply.content === "string" ? reply.content : "";
+    const pieces = content.match(/\S+\s*|\s+/g) || [""];
+    for (const [i, piece] of pieces.entries()) {
+      if (this.streamDelayMs) await new Promise((r) => setTimeout(r, this.streamDelayMs));
+      if (options?.signal?.aborted) throw new Error("aborted");
+      const last = i === pieces.length - 1;
+      const chunk = new AIMessageChunk({ content: piece, ...(last && { usage_metadata: reply.usage_metadata }) });
+      yield new ChatGenerationChunk({ message: chunk, text: piece });
+      await runManager?.handleLLMNewToken(piece);
+    }
   }
 }
 
