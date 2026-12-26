@@ -46,7 +46,7 @@ export default {
       }
     }, 10000); // Reduced from 15s to 10s
   },
-  beforeDestroy() {
+  beforeUnmount() {
     // Clean up the active widgets counter when component is destroyed
     if (this.loadAttempted) {
       this.$options.static.activeWidgets--;

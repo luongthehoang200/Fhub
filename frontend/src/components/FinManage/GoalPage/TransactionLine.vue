@@ -332,7 +332,7 @@ export default {
     // Khi component bị deactivate, hủy chart để tránh memory leak
     this.cleanupResources();
   },
-  beforeDestroy() {
+  beforeUnmount() {
     // Đảm bảo dọn dẹp tài nguyên khi component bị hủy
     this.cleanupResources();
   },

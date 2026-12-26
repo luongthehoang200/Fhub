@@ -247,7 +247,7 @@ export default {
       this.$router.push("/");
     }
   },
-  beforeDestroy() {
+  beforeUnmount() {
     document.removeEventListener("click", this.handleClickOutside);
   },
 };

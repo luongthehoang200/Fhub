@@ -487,7 +487,7 @@ export default {
     }
     document.addEventListener('click', this.closeDropdowns);
   },
-  beforeDestroy() {
+  beforeUnmount() {
     window.removeEventListener('resize', this.handleResize);
     document.removeEventListener('click', this.closeDropdowns);
     document.removeEventListener('click', this.handleOutsideClick);

@@ -421,7 +421,7 @@ export default {
     },
   },
 
-  beforeDestroy() {
+  beforeUnmount() {
     // Clean up chart instance when component is destroyed
     if (this._chart) {
       this._chart.destroy();
