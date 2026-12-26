@@ -21,9 +21,10 @@ Vue 3 · Node.js/Express · LangGraph · Model Context Protocol · MongoDB · Vi
 | **Market data gateway** | Finnhub → Polygon → Alpha Vantage (stocks) and Binance → CoinGecko (crypto) with a circuit breaker, cache, MongoDB bar store refreshed by a nightly job, and provenance (`source`, `fetchedAt`) on every result. |
 | **Quant engine** | BigNumber backtester (buy-and-hold, DCA, SMA crossover, take-profit / stop-loss) and risk metrics (drawdown periods, VaR/CVaR, Sharpe, Sortino, correlation). The LLM never does arithmetic. |
 | **SEC filings retrieval** | EDGAR client, section-aware chunking, BM25 plus optional embeddings fused with reciprocal rank fusion. Chunks and embeddings are stored in MongoDB, so each filing is fetched and embedded once. |
-| **Paper trading** | Orders fill at the server's price (never the client's), with position and order-size limits. |
+| **Paper trading** | Orders fill at the server's price (never the client's), with position and order-size limits. The simulator page reads cash, holdings and unrealized P/L from the server's portfolio snapshot and shows the server's reason when an order is rejected. |
+| **Goals** | Savings goals with Zod-validated create, edit and delete, and atomic contributions (`$inc`) that mark a goal achieved when it reaches the target. Income and expenses keep a server-side running balance. |
 | **FinBud chat** | One routing call per message returns the language, an intent from a fixed list (price, chart, expense, buy, quiz, ...) and Zod-validated arguments; typed `#commands` skip the model. Fixed replies are localized in code, expenses are saved with a server-side running balance, and every model answer is sanitized before it is rendered. |
-| Also | Vietnamese market data, simulators, calculators, goals, FinCoin rewards, community threads, Plaid bank linking. |
+| Also | Vietnamese market data, simulators, calculators, FinCoin rewards, community threads, Plaid bank linking. |
 
 ## Architecture
 
@@ -96,8 +97,8 @@ Without a token only the public market-data tools are available.
 ## Testing and evals
 
 ```bash
-npm test                     # 130 backend tests: MongoDB in memory, scripted LLM, no API keys
-cd frontend && npx vitest run # 43 frontend unit tests
+npm test                     # 136 backend tests: MongoDB in memory, scripted LLM, no API keys
+cd frontend && npx vitest run # 48 frontend unit tests
 npm run e2e                  # browser tests of the real app (Playwright; run `npx playwright install chromium` once)
 npm run evals                # 42 research-agent eval cases against a real model (needs an LLM key)
 npm run evals:retrieval      # filing-search quality: recall@1, recall@3, MRR
