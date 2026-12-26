@@ -216,6 +216,7 @@
 </template>
 
 <script>
+import { GOAL_CATEGORIES } from './goalCategories'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { library } from '@fortawesome/fontawesome-svg-core'
 import {
@@ -236,7 +237,7 @@ export default {
   props: {
     categories: {
       type: Array,
-      default: () => []
+      default: () => [...GOAL_CATEGORIES]
     }
   },
   emits: ['close', 'submit'],
@@ -303,12 +304,12 @@ export default {
       const title = this.form.title.toLowerCase()
       const suggestions = {
         'emergency': 'Emergency Fund',
-        'vacation': 'Vacation',
-        'trip': 'Vacation',
-        'travel': 'Vacation',
-        'car': 'Vehicle',
-        'house': 'Home',
-        'home': 'Home',
+        'vacation': 'Travel',
+        'trip': 'Travel',
+        'travel': 'Travel',
+        'car': 'Car',
+        'house': 'House',
+        'home': 'House',
         'education': 'Education',
         'school': 'Education',
         'college': 'Education',

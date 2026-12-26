@@ -226,6 +226,7 @@
 </template>
 
 <script>
+import { GOAL_CATEGORIES } from './goalCategories'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { library } from '@fortawesome/fontawesome-svg-core'
 import {
@@ -252,7 +253,7 @@ export default {
     },
     categories: {
       type: Array,
-      default: () => []
+      default: () => [...GOAL_CATEGORIES]
     }
   },
   emits: ['close', 'submit'],
