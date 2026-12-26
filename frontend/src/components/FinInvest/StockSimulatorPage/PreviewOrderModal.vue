@@ -10,21 +10,19 @@
           <span>Quantity:</span><span>{{ quantity }}</span>
         </div>
         <div class="detail">
-          <span>Estimated Price:</span
-          ><span>{{ calculatedEstimatedPrice }} USD</span>
+          <span>Price per share:</span><span>{{ money(estimatedPrice) }}</span>
         </div>
         <div class="detail">
-          <span>Commission:</span
-          ><span>{{ calculatedCommissionPrice }} USD</span>
+          <span>Estimated total:</span><span>{{ money(estimatedTotal) }}</span>
         </div>
         <div class="detail">
-          <span>Estimated Total:</span
-          ><span>{{ calculatedEstimatedTotal }} USD</span>
+          <span>Cash after the order:</span
+          ><span :class="{ negative: remainingBalance < 0 }">{{ money(remainingBalance) }}</span>
         </div>
-        <div class="detail">
-          <span>Remaining Cash Balance:</span
-          ><span>{{ remainingBalance }} USD</span>
-        </div>
+        <p class="price-note">
+          The order fills at the server's price when you submit, which can differ
+          slightly from this preview. The simulator charges no commission.
+        </p>
       </div>
       <div class="modal-actions">
         <button @click="clearOrder" class="clear-btn">CLEAR ORDER</button>
@@ -53,26 +51,9 @@ export default {
     remainingBalance: Number,
     isSubmittingOrder: Boolean,
   },
-  mounted() {
-    console.log("PreviewOrderModal mounted with props:", {
-      stockSymbol: this.stockSymbol,
-      quantity: this.quantity,
-      estimatedPrice: this.estimatedPrice,
-      remainingBalance: this.remainingBalance,
-    });
-  },
   computed: {
-    calculatedEstimatedPrice() {
-      return (this.estimatedPrice * this.quantity).toFixed(2);
-    },
-    calculatedCommissionPrice() {
-      return (0.01 * this.estimatedPrice * this.quantity).toFixed(2);
-    },
-    calculatedEstimatedTotal() {
-      return (
-        parseFloat(this.calculatedEstimatedPrice) +
-        parseFloat(this.calculatedCommissionPrice)
-      ).toFixed(2);
+    estimatedTotal() {
+      return (Number(this.estimatedPrice) || 0) * (Number(this.quantity) || 0);
     },
   },
   methods: {
@@ -85,11 +66,25 @@ export default {
     submitOrder() {
       this.$emit("submit-order");
     },
+    money(n) {
+      const v = Number(n) || 0;
+      return `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    },
   },
 };
 </script>
 
 <style scoped>
+.price-note {
+  font-size: 0.8rem;
+  color: #6b7280;
+  margin: 12px 0 0;
+}
+
+.negative {
+  color: #dc2626;
+}
+
 .modal-overlay {
   position: fixed;
   top: 0;

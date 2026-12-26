@@ -131,6 +131,8 @@
 
 <script>
 import axios from "axios";
+import { toast } from "vue3-toastify";
+import "vue3-toastify/dist/index.css";
 import { isToday, isYesterday, subDays, isAfter } from 'date-fns';
 
 export default {

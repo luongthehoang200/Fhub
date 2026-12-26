@@ -152,7 +152,7 @@ stockTransactionRoute.route('/stock-transactions/u/:userId')
     const userId = req.params.userId;
     logger.debug('in /stock-transactions/u/:userId Route (GET) stock transactions with userId:' + JSON.stringify(userId));
     try {
-      let transactions = await StockTransaction.find({ "userId": userId });
+      let transactions = await StockTransaction.find({ "userId": userId }).sort({ date: -1, _id: -1 });
       // Return empty array instead of 404 if no transactions found
       if (!transactions.length) {
         return res.status(200).json([]);

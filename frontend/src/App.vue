@@ -26,6 +26,8 @@
 </template>
 
 <script>
+import { toast } from "vue3-toastify";
+import "vue3-toastify/dist/index.css";
 import NavBar from "@/components/Basic/NavBar.vue";
 import FooterBar from "@/components/Basic/FooterBar.vue";
 import axios from "axios";
@@ -225,12 +227,7 @@ export default {
       try {
         const result = await this.$store.dispatch("finCoin/earnFinCoins", { source: "daily_login" });
         localStorage.setItem("lastLoginDate", today);
-        this.$notify?.({
-          title: "Daily Login Reward",
-          message: `You earned ${result.transaction?.amount ?? 5} FinCoins for logging in today!`,
-          type: "success",
-          duration: 3000,
-        });
+        toast.success(`You earned ${result.transaction?.amount ?? 5} FinCoins for logging in today!`, { autoClose: 3000 });
       } catch (error) {
         if (error.response?.status === 409) localStorage.setItem("lastLoginDate", today);
       }
