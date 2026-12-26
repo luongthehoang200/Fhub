@@ -135,10 +135,10 @@
                 </div>
                 <div class="stat">
                   <span class="label">{{
-                    $t("stockSimulator.account.todayChange")
+                    $t("stockSimulator.account.unrealized")
                   }}</span>
-                  <span class="value" :class="getChangeClass(todaysChange)">{{
-                    todaysChange
+                  <span class="value" :class="signClass(unrealized)">{{
+                    formatSigned(unrealized)
                   }}</span>
                 </div>
               </div>
@@ -181,10 +181,10 @@
 
         <div class="holdings-section">
           <h3>{{ $t("stockSimulator.portfolio.holdings") }}</h3>
-          <div v-if="loadingHoldings" class="loading">
+          <div v-if="loadingAccount" class="loading">
             {{ $t("stockSimulator.portfolio.loading") }}
           </div>
-          <div v-else-if="holdingsError" class="error">{{ holdingsError }}</div>
+          <div v-else-if="accountError" class="error">{{ accountError }}</div>
           <div v-else-if="userHoldings.length === 0" class="empty">
             {{ $t("stockSimulator.portfolio.noHoldings") }}
           </div>
@@ -208,19 +208,13 @@
                 <tr v-for="holding in userHoldings" :key="holding.symbol">
                   <td class="symbol">{{ holding.symbol }}</td>
                   <td>{{ holding.quantity }}</td>
-                  <td>
-                    ${{
-                      formatNumber(
-                        holding.currentPrice || holding.purchasePrice
-                      )
-                    }}
+                  <td>{{ holding.price != null ? "$" + formatNumber(holding.price) : "—" }}</td>
+                  <td>{{ holding.value != null ? "$" + formatNumber(holding.value) : "—" }}</td>
+                  <td :class="signClass(holding.pnl)">
+                    {{ formatSigned(holding.pnl) }}
                   </td>
-                  <td>${{ formatNumber(calculateMarketValue(holding)) }}</td>
-                  <td :class="getGainLossClass(holding)">
-                    {{ formatGainLoss(calculateGainLoss(holding)) }}
-                  </td>
-                  <td :class="getGainLossClass(holding)">
-                    {{ formatPercentage(calculatePercentChange(holding)) }}
+                  <td :class="signClass(holding.pnlPct)">
+                    {{ formatPercentage(holding.pnlPct) }}
                   </td>
                 </tr>
               </tbody>
@@ -252,6 +246,7 @@
           <div class="pagination-page-info">Page {{ currentPage }} of {{ totalPages }}</div>
         </div>
         
+        <div v-if="filterError" class="error" role="alert">{{ filterError }}</div>
         <!-- Stock Results -->
         <div v-if="displayStock.length" class="filtered-results">
           <StockCard
@@ -287,21 +282,43 @@
       <section v-if="activeTab === 'quiz'" class="section">
         <div class="quiz-container">
           <h2>{{ $t("stockSimulator.quiz.title") }}</h2>
-          <div v-if="currentQuestion" class="question-container">
+          <div class="question-container">
             <p class="question">{{ currentQuestion.text }}</p>
             <div class="options">
               <button
                 v-for="(option, index) in currentQuestion.options"
                 :key="index"
-                @click="handleQuizOption(option)"
-                class="option-btn"
+                @click="pickQuizOption(index)"
+                :disabled="quizPicked !== null"
+                :class="[
+                  'option-btn',
+                  {
+                    correct: quizPicked !== null && index === currentQuestion.answer,
+                    wrong: quizPicked === index && index !== currentQuestion.answer,
+                  },
+                ]"
               >
-                {{ option.text }}
+                {{ option }}
               </button>
             </div>
-          </div>
-          <div v-else class="loading">
-            {{ $t("stockSimulator.quiz.loading") }}
+            <div v-if="quizPicked !== null" class="quiz-feedback" role="status">
+              <strong>{{
+                quizPicked === currentQuestion.answer
+                  ? $t("stockSimulator.quiz.correct")
+                  : $t("stockSimulator.quiz.wrong")
+              }}</strong>
+              {{ currentQuestion.why }}
+              <div class="quiz-footer">
+                <span>{{ $t("stockSimulator.quiz.score", { score: quizScore, total: quizAnswered }) }}</span>
+                <button class="btn btn-primary" @click="nextQuestion">
+                  {{
+                    (quizIndex + 1) % quizTotal === 0
+                      ? $t("stockSimulator.quiz.restart")
+                      : $t("stockSimulator.quiz.next")
+                  }}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -370,11 +387,8 @@
           alt="Assistant"
           class="assistant-avatar"
         />
-        <div v-if="showAssistantMessage" class="assistant-message">
-          <div v-if="assistantTyping" class="typing-dots">
-            <span></span><span></span><span></span>
-          </div>
-          <div v-else v-html="assistantMessage"></div>
+        <div v-if="showAssistantMessage" class="assistant-message" role="status">
+          {{ assistantMessage }}
         </div>
       </div>
     </div>
@@ -391,33 +405,34 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { library } from "@fortawesome/fontawesome-svg-core";
 import api from "@/utils/api";
+import { toast } from "vue3-toastify";
+import "vue3-toastify/dist/index.css";
 
-// Components
-// import StockChart from '@/components/StockChart.vue'
-import BannerCardSimulator from '@/components/BannerCardSimulator.vue'
-import TransactionHistory from '@/components/FinInvest/StockSimulatorPage/TransactionHistory.vue'
-import PerformanceChart from '@/components/PerformanceChart.vue'
-import PortfolioPerformance from '@/components/FinInvest/StockSimulatorPage/PortfolioPerformance.vue'
-import stockScreener from '@/components/Stock/StockScreener.vue'
-import CompanyCard from '@/components/CompanyCard.vue'
-import StockCard from '@/components/Stock/StockCard.vue'
-import PreviewOrderModal from '@/components/FinInvest/StockSimulatorPage/PreviewOrderModal.vue'
-import StockSearchInput from '@/components/FinInvest/StockSimulatorPage/StockSearchInput.vue'
-import TradingViewChart from '@/components/TradingViewChart.vue'
+import BannerCardSimulator from "@/components/BannerCardSimulator.vue";
+import TransactionHistory from "@/components/FinInvest/StockSimulatorPage/TransactionHistory.vue";
+import PortfolioPerformance from "@/components/FinInvest/StockSimulatorPage/PortfolioPerformance.vue";
+import stockScreener from "@/components/Stock/StockScreener.vue";
+import StockCard from "@/components/Stock/StockCard.vue";
+import PreviewOrderModal from "@/components/FinInvest/StockSimulatorPage/PreviewOrderModal.vue";
+import StockSearchInput from "@/components/FinInvest/StockSimulatorPage/StockSearchInput.vue";
+import TradingViewChart from "@/components/TradingViewChart.vue";
+import { summarize, checkOrder, assistantNote, plainSymbol } from "./simulator/portfolio";
+import { QUIZ, quizQuestion } from "./simulator/quizBank";
 
 library.add(faChartLine, faBriefcase, faFilter, faGraduationCap);
 
+// Paper trading against the server: the account, holdings and fill prices all
+// come from the backend (/trading/portfolio, /market/stock-price,
+// /trading/execute-order). Nothing on this page is made up when a call fails;
+// it says so instead.
 export default {
   name: "StockSimulatorPage",
   components: {
     FontAwesomeIcon,
-    // StockChart,
     BannerCardSimulator,
     TransactionHistory,
-    PerformanceChart,
     PortfolioPerformance,
     stockScreener,
-    CompanyCard,
     StockCard,
     PreviewOrderModal,
     StockSearchInput,
@@ -426,41 +441,31 @@ export default {
   data() {
     return {
       activeTab: "investment",
-      selectedStock: "NASDAQ:AAPL", // Use full TradingView format
+      selectedStock: "NASDAQ:AAPL", // TradingView format, for the chart
       stockSymbol: "",
       quantity: 1,
       action: "buy",
       showModal: false,
       estimatedPrice: 0,
       isSubmittingOrder: false,
-      accountBalance: 0,
-      cash: 0,
-      stockValue: 0,
-      todaysChange: "+$0.00",
+      account: null, // summarize(snapshot)
+      loadingAccount: true,
+      accountError: null,
       transactionKey: 0,
-      performanceData: [],
-      userHoldings: [],
-      loadingHoldings: false,
-      holdingsError: null,
-      displayStock: [], // Start empty - only show stocks when filters are applied
+      displayStock: [],
+      filterError: null,
       lastUpdated: null,
       currentPage: 1,
       totalPages: 1,
       totalCount: 0,
-      currentQuestion: null,
-      showingReward: false,
-      rewardAmount: 0,
+      quizIndex: 0,
+      quizPicked: null,
+      quizScore: 0,
+      quizAnswered: 0,
       showAssistant: true,
       showAssistantMessage: false,
-      assistantTyping: false,
-      assistantMessage: "",
-      loadingFinancialData: true,
       tabs: [
-        {
-          key: "investment",
-          label: "Investment",
-          icon: "fa-solid fa-chart-line",
-        },
+        { key: "investment", label: "Investment", icon: "fa-solid fa-chart-line" },
         { key: "portfolio", label: "Portfolio", icon: "fa-solid fa-briefcase" },
         { key: "filters", label: "Filters", icon: "fa-solid fa-filter" },
         { key: "quiz", label: "Quiz", icon: "fa-solid fa-graduation-cap" },
@@ -471,24 +476,47 @@ export default {
       chartKey: 0,
     };
   },
+  computed: {
+    cash() {
+      return this.account?.cash ?? 0;
+    },
+    stockValue() {
+      return this.account?.stockValue ?? 0;
+    },
+    accountBalance() {
+      return this.account?.total ?? 0;
+    },
+    unrealized() {
+      return this.account?.unrealized ?? 0;
+    },
+    userHoldings() {
+      return this.account?.holdings ?? [];
+    },
+    lang() {
+      return String(this.$i18n?.locale || "en").startsWith("vi") ? "vi" : "en";
+    },
+    assistantMessage() {
+      if (this.accountError) return this.accountError;
+      return assistantNote(this.account, this.lang);
+    },
+    currentQuestion() {
+      return quizQuestion(this.quizIndex, this.lang);
+    },
+    quizTotal() {
+      return QUIZ.length;
+    },
+  },
   async mounted() {
-    // Fetch financial data from API
-    await this.fetchFinancialData()
-    
-    // No initial stock loading - wait for filters to be applied
-    // Listen for stock buy and sell requests from chatbot
+    // Orders started from the chat (#buy AAPL 2) arrive on the event bus.
     if (this.$eventBus) {
       this.$eventBus.$on("stock-buy-request", this.handleStockBuyRequest);
       this.$eventBus.$on("stock-sell-request", this.handleStockSellRequest);
     }
-    this.generateAssistantMessage();
-
-    // Check if mobile
     this.checkMobile();
     window.addEventListener("resize", this.checkMobile);
+    await this.fetchFinancialData();
   },
-  beforeDestroy() {
-    // Clean up event listener
+  beforeUnmount() {
     if (this.$eventBus) {
       this.$eventBus.$off("stock-buy-request", this.handleStockBuyRequest);
       this.$eventBus.$off("stock-sell-request", this.handleStockSellRequest);
@@ -497,47 +525,16 @@ export default {
   },
   methods: {
     async fetchFinancialData() {
+      this.loadingAccount = true;
+      this.accountError = null;
       try {
-        this.loadingFinancialData = true;
-
-        // Get user data from store (should already be loaded from login)
-        let userData = this.$store.getters["users/currentUser"];
-        
-        // Only fetch if not already in store
-        if (!userData) {
-          console.log("User data not in store, fetching...");
-          await this.$store.dispatch("users/fetchCurrentUser");
-          userData = this.$store.getters["users/currentUser"];
-        }
-
-        if (!userData) {
-          console.error("User data not available after fetch");
-          return;
-        }
-
-        // Fetch user's account balance from API
-        const response = await api.get(`/users/${userData._id}`);
-        const data = response.data;
-
-        // Update financial data with real values from database
-        this.accountBalance = data.bankingAccountData.accountBalance || 0;
-        this.stockValue = data.bankingAccountData.stockValue || 0;
-        this.cash = data.bankingAccountData.cash || 0;
-
-        // Calculate today's change (you can expand this logic)
-        const change = this.accountBalance - (this.stockValue + this.cash);
-        this.todaysChange =
-          change >= 0
-            ? `+$${Math.abs(change).toFixed(2)}`
-            : `-$${Math.abs(change).toFixed(2)}`;
+        const { data } = await api.get("/trading/portfolio");
+        this.account = summarize(data);
       } catch (error) {
-        console.error("Error fetching financial data:", error);
-        // Keep default values if API fails
-        this.accountBalance = 10000;
-        this.cash = 5000;
-        this.stockValue = 5000;
+        console.error("Error loading the portfolio:", error.message);
+        this.accountError = this.$t("stockSimulator.portfolio.error");
       } finally {
-        this.loadingFinancialData = false;
+        this.loadingAccount = false;
       }
     },
     formatNumber(value) {
@@ -546,8 +543,16 @@ export default {
         maximumFractionDigits: 2,
       }).format(value || 0);
     },
-    getChangeClass(change) {
-      const value = parseFloat(String(change).replace(/[$+,]/g, ""));
+    formatSigned(value) {
+      if (value == null) return "—";
+      return `${value >= 0 ? "+" : "-"}$${this.formatNumber(Math.abs(value))}`;
+    },
+    formatPercentage(value) {
+      if (value == null) return "—";
+      return `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
+    },
+    signClass(value) {
+      if (value == null) return "";
       return value >= 0 ? "positive" : "negative";
     },
     clearForm() {
@@ -557,92 +562,42 @@ export default {
       this.action = "buy";
       this.showModal = false;
     },
-    previewOrder() {
-      if (!this.stockSymbol || !this.quantity) return;
-      this.showModal = true;
+    notifyError(text) {
+      toast.error(`${this.$t("stockSimulator.notifications.orderError")}: ${text}`);
+    },
+    /** Validates the form, gets the server's current price, and opens the confirmation. */
+    async previewOrder() {
+      const order = checkOrder({ symbol: this.stockSymbol, quantity: this.quantity });
+      if (!order.ok) return this.notifyError(this.$t("stockSimulator.trading.invalidOrder"));
+      this.stockSymbol = order.symbol;
+      this.quantity = order.quantity;
+      try {
+        const { data } = await api.get(`/market/stock-price/${encodeURIComponent(order.symbol)}`);
+        if (!(data?.price > 0)) throw new Error("no price");
+        this.estimatedPrice = data.price;
+        this.showModal = true;
+      } catch {
+        this.notifyError(this.$t("stockSimulator.trading.noPrice", { symbol: order.symbol }));
+      }
     },
     async submitOrder(action) {
+      // Read the order before the form is cleared, so the message names it.
+      const symbol = this.stockSymbol;
+      const quantity = this.quantity;
       this.isSubmittingOrder = true;
       try {
-        // Submit order logic here
-        const order = {
-          symbol: this.stockSymbol,
-          quantity: this.quantity,
-          price: this.estimatedPrice,
-          action: action,
-          userId: this.$store.getters["users/userId"],
-        };
-
-        await this.processOrder(order);
-
-        // Close modal and reset form
-        this.showModal = false;
+        // The server prices the fill itself; the preview price is only shown.
+        const { data } = await api.post("/trading/execute-order", { symbol, quantity, action, price: this.estimatedPrice });
+        if (!data?.success) throw new Error(data?.message || "Order execution failed");
         this.clearForm();
-
-        // Show success notification with translation
-        this.$notify({
-          type: "success",
-          title: this.$t("stockSimulator.notifications.orderSuccess"),
-          text: this.$t(`stockSimulator.notifications.${action}Success`, {
-            quantity: this.quantity,
-            symbol: this.stockSymbol,
-          }),
-        });
+        this.transactionKey += 1;
+        await this.fetchFinancialData();
+        toast.success(this.$t(`stockSimulator.notifications.${action}Success`, { quantity, symbol }));
       } catch (error) {
-        console.error("Error submitting order:", error);
-        // Show error notification with translation
-        this.$notify({
-          type: "error",
-          title: this.$t("stockSimulator.notifications.orderError"),
-          text: this.$t(
-            `stockSimulator.notifications.${error.code || "networkError"}`
-          ),
-        });
+        const body = error?.response?.data;
+        this.notifyError(body?.message || body?.error?.message || this.$t("stockSimulator.notifications.networkError"));
       } finally {
         this.isSubmittingOrder = false;
-      }
-    },
-    async processOrder(order) {
-      try {
-        // Make API call to process the order
-        const response = await api.post("/trading/execute-order", {
-          userId: order.userId,
-          symbol: order.symbol,
-          quantity: order.quantity,
-          price: order.price,
-          action: order.action,
-        });
-
-        if (response.data.success) {
-          // Update local financial data
-          await this.fetchFinancialData();
-
-          // Refresh transaction history
-          this.transactionKey++;
-
-          return response.data;
-        } else {
-          throw new Error(response.data.message || "Order execution failed");
-        }
-      } catch (error) {
-        console.error("Error processing order:", error);
-        throw error;
-      }
-    },
-    async fetchStockPrice(symbol) {
-      try {
-        const response = await api.get(`/market/stock-price/${symbol}`);
-        return {
-          price: response.data.price || 100, // fallback price
-          symbol: symbol,
-        };
-      } catch (error) {
-        console.error("Error fetching stock price:", error);
-        // Return fallback price if API fails
-        return {
-          price: 100,
-          symbol: symbol,
-        };
       }
     },
     calculateRemainingBalance(action, price, quantity) {
@@ -650,348 +605,69 @@ export default {
       return action === "buy" ? this.cash - total : this.cash + total;
     },
     async stockFilterHandler(filterData) {
-      try {
-        // Show loading state
-        this.displayStock = [];
-
-        if (filterData.results) {
-          // Use results from the new screener
-          this.displayStock = filterData.results
-          // Capture lastUpdated timestamp and pagination info from screener
-          this.lastUpdated = filterData.lastUpdated || Date.now()
-          this.currentPage = filterData.currentPage || 1
-          this.totalPages = filterData.totalPages || 1
-          this.totalCount = filterData.totalCount || filterData.results.length
-        } else {
-          // Fallback API call for backward compatibility
-          const response = await api.post("/market/filter-stocks", {
-            filters: filterData.filters || filterData,
-          });
-
-          if (response.data && response.data.stocks) {
-            this.displayStock = response.data.stocks
-            this.lastUpdated = Date.now()
-            this.currentPage = 1
-            this.totalPages = 1
-            this.totalCount = response.data.stocks.length
-          } else {
-            // Enhanced fallback with more realistic mock data
-            this.displayStock = this.getEnhancedMockStocks(filterData.filters)
-            this.lastUpdated = Date.now()
-            this.currentPage = 1
-            this.totalPages = 1
-            this.totalCount = this.displayStock.length
-          }
-        }
-      } catch (error) {
-        console.error("Error filtering stocks:", error);
-        // Enhanced fallback to mock data on error
-        this.displayStock = this.getEnhancedMockStocks(filterData.filters)
-        this.lastUpdated = Date.now()
-        this.currentPage = 1
-        this.totalPages = 1
-        this.totalCount = this.displayStock.length
+      this.displayStock = [];
+      this.filterError = null;
+      if (filterData?.results) {
+        this.displayStock = filterData.results;
+        this.lastUpdated = filterData.lastUpdated || Date.now();
+        this.currentPage = filterData.currentPage || 1;
+        this.totalPages = filterData.totalPages || 1;
+        this.totalCount = filterData.totalCount || filterData.results.length;
+        return;
       }
+      try {
+        const { data } = await api.post("/market/filter-stocks", { filters: filterData?.filters || filterData });
+        this.displayStock = data?.stocks || [];
+      } catch (error) {
+        console.error("Error filtering stocks:", error.message);
+        this.filterError = "The screener is unavailable right now.";
+      }
+      this.lastUpdated = Date.now();
+      this.currentPage = 1;
+      this.totalPages = 1;
+      this.totalCount = this.displayStock.length;
     },
-    
     goToPage(page) {
-      if (page < 1 || page > this.totalPages || page === this.currentPage) return
-      // Emit event to StockScreener to load the requested page
-      this.$refs.stockScreener?.loadPage?.(page)
-      // Scroll to top
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      if (page < 1 || page > this.totalPages || page === this.currentPage) return;
+      this.$refs.stockScreener?.loadPage?.(page);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     },
+    /** From the search box or a screener card: trade this stock. */
     handleStockSelection(stock) {
-      // Set the selected stock for trading
-      this.stockSymbol = stock.name || stock.symbol || stock.ticker
-      this.selectedStock = this.stockSymbol
-      
-      // Switch to investment tab
-      this.activeTab = 'investment'
-      
-      // Optional: Show a success message
-      this.$emit('success', `Selected ${this.stockSymbol} for trading`)
+      const symbol = plainSymbol(stock?.symbol || stock?.ticker || stock?.name);
+      if (!symbol) return;
+      this.stockSymbol = symbol;
+      this.selectedStock = stock?.symbol && String(stock.symbol).includes(":") ? stock.symbol : symbol;
+      this.activeTab = "investment";
     },
-    getEnhancedMockStocks(filters) {
-      // Enhanced mock data based on filters
-      const allStocks = [
-        {
-          ticker: "AAPL",
-          name: "Apple Inc.",
-          price: 150.0,
-          change: "+2.5%",
-          pe: 25.5,
-          marketCap: 2500000000000,
-          sector: "technology",
-          beta: 1.2,
-          dividendYield: 0.5,
-        },
-        {
-          ticker: "GOOGL",
-          name: "Alphabet Inc.",
-          price: 2800.0,
-          change: "+1.2%",
-          pe: 22.1,
-          marketCap: 1800000000000,
-          sector: "technology",
-          beta: 1.1,
-          dividendYield: 0,
-        },
-        {
-          ticker: "MSFT",
-          name: "Microsoft Corp.",
-          price: 310.0,
-          change: "-0.8%",
-          pe: 28.3,
-          marketCap: 2300000000000,
-          sector: "technology",
-          beta: 0.9,
-          dividendYield: 0.7,
-        },
-        {
-          ticker: "TSLA",
-          name: "Tesla Inc.",
-          price: 800.0,
-          change: "+3.2%",
-          pe: 45.2,
-          marketCap: 800000000000,
-          sector: "consumer_discretionary",
-          beta: 2.1,
-          dividendYield: 0,
-        },
-        {
-          ticker: "AMZN",
-          name: "Amazon.com Inc.",
-          price: 3300.0,
-          change: "+0.5%",
-          pe: 35.8,
-          marketCap: 1700000000000,
-          sector: "consumer_discretionary",
-          beta: 1.3,
-          dividendYield: 0,
-        },
-        {
-          ticker: "META",
-          name: "Meta Platforms Inc.",
-          price: 320.0,
-          change: "+1.8%",
-          pe: 18.5,
-          marketCap: 850000000000,
-          sector: "technology",
-          beta: 1.4,
-          dividendYield: 0,
-        },
-        {
-          ticker: "NVDA",
-          name: "NVIDIA Corp.",
-          price: 220.0,
-          change: "+4.2%",
-          pe: 55.2,
-          marketCap: 550000000000,
-          sector: "technology",
-          beta: 1.8,
-          dividendYield: 0.1,
-        },
-        {
-          ticker: "NFLX",
-          name: "Netflix Inc.",
-          price: 400.0,
-          change: "-1.1%",
-          pe: 28.9,
-          marketCap: 180000000000,
-          sector: "consumer_discretionary",
-          beta: 1.2,
-          dividendYield: 0,
-        },
-        {
-          ticker: "JPM",
-          name: "JPMorgan Chase & Co.",
-          price: 140.0,
-          change: "+0.8%",
-          pe: 12.5,
-          marketCap: 420000000000,
-          sector: "financials",
-          beta: 1.1,
-          dividendYield: 2.8,
-        },
-        {
-          ticker: "JNJ",
-          name: "Johnson & Johnson",
-          price: 165.0,
-          change: "+0.3%",
-          pe: 16.2,
-          marketCap: 435000000000,
-          sector: "healthcare",
-          beta: 0.7,
-          dividendYield: 2.6,
-        },
-        {
-          ticker: "PG",
-          name: "Procter & Gamble Co.",
-          price: 155.0,
-          change: "+0.1%",
-          pe: 24.8,
-          marketCap: 370000000000,
-          sector: "consumer_staples",
-          beta: 0.5,
-          dividendYield: 2.4,
-        },
-        {
-          ticker: "KO",
-          name: "The Coca-Cola Company",
-          price: 58.0,
-          change: "+0.2%",
-          pe: 26.1,
-          marketCap: 250000000000,
-          sector: "consumer_staples",
-          beta: 0.6,
-          dividendYield: 3.1,
-        },
-      ];
-
-      if (!filters) return allStocks;
-
-      return allStocks.filter((stock) => {
-        // Apply price range filter
-        if (
-          filters.priceRange &&
-          (stock.price < filters.priceRange[0] ||
-            stock.price > filters.priceRange[1])
-        ) {
-          return false;
-        }
-
-        // Apply P/E ratio filter
-        if (
-          filters.peRatio &&
-          (stock.pe < filters.peRatio[0] || stock.pe > filters.peRatio[1])
-        ) {
-          return false;
-        }
-
-        // Apply sector filter
-        if (filters.sector && stock.sector !== filters.sector) {
-          return false;
-        }
-
-        // Apply market cap filter
-        if (filters.marketCap && filters.marketCap.length > 0) {
-          const marketCapCategory = this.getMarketCapCategory(stock.marketCap);
-          if (!filters.marketCap.includes(marketCapCategory)) {
-            return false;
-          }
-        }
-
-        // Apply beta filter
-        if (
-          filters.beta &&
-          (stock.beta < filters.beta[0] || stock.beta > filters.beta[1])
-        ) {
-          return false;
-        }
-
-        // Apply dividend yield filter
-        if (
-          filters.dividendYield &&
-          (stock.dividendYield < filters.dividendYield[0] ||
-            stock.dividendYield > filters.dividendYield[1])
-        ) {
-          return false;
-        }
-
-        return true;
-      });
+    pickQuizOption(index) {
+      if (this.quizPicked !== null) return;
+      this.quizPicked = index;
+      this.quizAnswered += 1;
+      if (index === this.currentQuestion.answer) this.quizScore += 1;
     },
-    getMarketCapCategory(marketCap) {
-      if (marketCap > 200000000000) return "mega";
-      if (marketCap > 10000000000) return "large";
-      if (marketCap > 2000000000) return "mid";
-      if (marketCap > 300000000) return "small";
-      return "micro";
-    },
-    updatePerformanceData(timeframe) {
-      // Update performance data
-    },
-    handleQuizOption(option) {
-      // Handle quiz option
+    nextQuestion() {
+      this.quizPicked = null;
+      this.quizIndex += 1;
+      if (this.quizIndex % QUIZ.length === 0) {
+        this.quizScore = 0;
+        this.quizAnswered = 0;
+      }
     },
     toggleAssistant() {
       this.showAssistantMessage = !this.showAssistantMessage;
-      if (this.showAssistantMessage && !this.assistantMessage) {
-        this.generateAssistantMessage();
-      }
-    },
-    generateAssistantMessage() {
-      this.assistantTyping = true;
-      setTimeout(() => {
-        this.assistantTyping = false;
-        this.assistantMessage = `Hi! I'm here to help with your trading. Your portfolio is performing well with a total value of $${this.formatNumber(
-          this.accountBalance
-        )}. Consider diversifying your holdings for better risk management.`;
-      }, 1500);
-    },
-    calculateMarketValue(holding) {
-      return (holding.currentPrice || holding.purchasePrice) * holding.quantity;
-    },
-    calculateGainLoss(holding) {
-      return (
-        this.calculateMarketValue(holding) -
-        holding.purchasePrice * holding.quantity
-      );
-    },
-    calculatePercentChange(holding) {
-      const gainLoss = this.calculateGainLoss(holding);
-      const purchaseValue = holding.purchasePrice * holding.quantity;
-      return (gainLoss / purchaseValue) * 100;
-    },
-    getGainLossClass(holding) {
-      const gainLoss = this.calculateGainLoss(holding);
-      return gainLoss >= 0 ? "positive" : "negative";
-    },
-    formatGainLoss(value) {
-      const sign = value >= 0 ? "+" : "";
-      return `${sign}$${this.formatNumber(Math.abs(value))}`;
-    },
-    formatPercentage(value) {
-      const sign = value >= 0 ? "+" : "";
-      return `${sign}${value.toFixed(2)}%`;
     },
     handleStockBuyRequest(data) {
-      console.log("Received stock buy request:", data);
       this.stockSymbol = data.symbol;
       this.quantity = data.quantity;
-      this.action = data.action;
+      this.action = data.action === "sell" ? "sell" : "buy";
       this.previewOrder();
     },
     handleStockSellRequest(data) {
-      console.log("Received stock sell request:", data);
       this.stockSymbol = data.symbol;
       this.quantity = data.quantity;
       this.action = "sell";
       this.previewOrder();
-    },
-    async previewOrder() {
-      try {
-        // Get current stock price
-        const response = await this.fetchStockPrice(this.stockSymbol);
-        this.estimatedPrice = response.price;
-        this.showModal = true;
-      } catch (error) {
-        console.error("Error fetching stock price:", error);
-        // Show error notification
-      }
-    },
-    // Removed loadInitialStocks() - no stocks shown until filters are applied
-    handleStockSelection(stock) {
-      console.log("handleStockSelection called with:", stock); // Debug log
-      this.stockSymbol = stock.symbol;
-      this.selectedStock = stock.symbol;
-      console.log("Updated selectedStock to:", this.selectedStock); // Debug log
-      // Optionally update the main chart view
-    },
-    handleStockSearch(query) {
-      // Handle stock search logic if needed
-      console.log("Searching for:", query);
     },
     checkMobile() {
       this.isMobile = window.innerWidth <= 768;
@@ -1004,7 +680,7 @@ export default {
     },
     toggleOrientation() {
       this.isLandscape = !this.isLandscape;
-      this.chartKey++;
+      this.chartKey += 1;
     },
   },
 };
@@ -1341,6 +1017,33 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+}
+
+.option-btn.correct {
+  border-color: #10b981;
+  background: #ecfdf5;
+}
+
+.option-btn.wrong {
+  border-color: #ef4444;
+  background: #fef2f2;
+}
+
+.option-btn:disabled {
+  cursor: default;
+}
+
+.quiz-feedback {
+  margin-top: 16px;
+  line-height: 1.5;
+}
+
+.quiz-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+  gap: 12px;
 }
 
 .option-btn {

@@ -230,6 +230,7 @@
                   <button 
                     @click="openAddMoneyModal(goal)"
                     class="action-btn add-money"
+                    :aria-label="'Add money to ' + goal.title"
                     :disabled="getProgressPercentage(goal) >= 100"
                   >
                     <font-awesome-icon icon="fa-solid fa-plus" />
@@ -237,14 +238,23 @@
                   <button 
                     @click="showGoalDetails(goal)"
                     class="action-btn view-details"
+                    :aria-label="'Details of ' + goal.title"
                   >
                     <font-awesome-icon icon="fa-solid fa-eye" />
                   </button>
                   <button 
                     @click="editGoal(goal)"
                     class="action-btn edit"
+                    :aria-label="'Edit ' + goal.title"
                   >
                     <font-awesome-icon icon="fa-solid fa-edit" />
+                  </button>
+                  <button
+                    @click="deleteGoal(goal)"
+                    class="action-btn delete"
+                    :aria-label="'Delete ' + goal.title"
+                  >
+                    <font-awesome-icon icon="fa-solid fa-trash" />
                   </button>
                 </div>
               </div>
@@ -253,7 +263,7 @@
                 <div class="progress-info">
                   <span class="current-amount">${{ formatNumber(goal.currentAmount) }}</span>
                   <span class="target-amount">/ ${{ formatNumber(goal.targetAmount) }}</span>
-                  <span class="progress-percentage">{{ getProgressPercentage(goal) }}%</span>
+                  <span class="progress-percentage">{{ Math.round(getProgressPercentage(goal)) }}%</span>
                 </div>
                 
                 <div class="progress-bar">
@@ -292,27 +302,29 @@
     <AddGoalModal 
       v-if="showAddGoalModal"
       @close="showAddGoalModal = false"
-      @goal-added="handleGoalAdded"
+      @submit="handleGoalSubmit"
     />
     
     <EditGoalModal 
       v-if="showEditGoalModal && selectedGoal"
       :goal="selectedGoal"
       @close="closeEditGoalModal"
-      @goal-updated="handleGoalUpdated"
+      @submit="handleGoalEdit"
     />
     
     <GoalDetailsModal 
       v-if="showGoalDetailsModal && selectedGoal"
       :goal="selectedGoal"
       @close="showGoalDetailsModal = false"
+      @edit="(g) => { showGoalDetailsModal = false; editGoal(g) }"
+      @add-money="(g) => { showGoalDetailsModal = false; openAddMoneyModal(g) }"
     />
     
     <AddMoneyModal 
       v-if="showAddMoneyModal && selectedGoal"
       :goal="selectedGoal"
       @close="showAddMoneyModal = false"
-      @money-added="handleMoneyAdded"
+      @submit="handleAddMoney"
     />
 
     <TransactionModal 
@@ -350,6 +362,7 @@
 
 <script>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import api from '@/utils/api'
 import { library } from '@fortawesome/fontawesome-svg-core'
 import {
   faBullseye, faPlus, faChartBar, faCheckCircle,
@@ -449,8 +462,12 @@ export default {
   computed: {
     // Transaction computations
     currentBalance() {
-      return this.transactions.length > 0 ? 
-        this.transactions[this.transactions.length - 1].balance : 0
+      // The running balance of the latest transaction (by date, then creation order).
+      let latest = null
+      for (const t of this.transactions) {
+        if (!latest || new Date(t.date) > new Date(latest.date) || (new Date(t.date) - new Date(latest.date) === 0 && String(t._id) > String(latest._id))) latest = t
+      }
+      return latest?.balance || 0
     },
     
     monthlyTransactions() {
@@ -499,9 +516,9 @@ export default {
       if (this.goalFilter.search) {
         const query = this.goalFilter.search.toLowerCase()
         filtered = filtered.filter(g =>
-          g.title.toLowerCase().includes(query) ||
-          g.category.toLowerCase().includes(query) ||
-          g.description.toLowerCase().includes(query)
+          (g.title || '').toLowerCase().includes(query) ||
+          (g.category || '').toLowerCase().includes(query) ||
+          (g.description || '').toLowerCase().includes(query)
         )
       }
       
@@ -600,7 +617,6 @@ export default {
     this.checkMobile();
     this.loadTransactions();
     this.loadGoals();
-    this.loadSmartInsights();
     window.addEventListener('resize', this.checkMobile);
     
     // Listen for transaction updates from chatbot
@@ -609,7 +625,7 @@ export default {
       this.$eventBus.$on('stock-buy-request', this.handleStockBuyRequest);
     }
   },
-  beforeDestroy() {
+  beforeUnmount() {
     window.removeEventListener('resize', this.checkMobile);
     
     // Remove event listeners
@@ -620,88 +636,33 @@ export default {
   },
   methods: {
     async loadTransactions() {
+      const userId = this.$store.getters["users/userId"];
+      if (!userId) return;
       try {
-        const userId = this.$store.getters["users/userId"];
-        if (!userId) return;
-
-        const response = await fetch(`${process.env.VUE_APP_DEPLOY_URL}/transactions/u/${userId}`, {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          }
-        });
-
-        if (response.ok) {
-          const transactions = await response.json();
-          this.transactions = transactions;
-          this.calculateMetrics();
-        }
+        const { data } = await api.get(`/transactions/u/${userId}`);
+        this.transactions = Array.isArray(data) ? data : [];
       } catch (error) {
-        console.error('Error loading transactions:', error);
+        console.error('Error loading transactions:', error.message);
+        this.showToastMessage('Could not load your transactions.', 'error');
       }
     },
 
     async loadGoals() {
+      const userId = this.$store.getters["users/userId"];
+      if (!userId) return;
       try {
-        const userId = this.$store.getters["users/userId"];
-        if (!userId) return;
-
-        const response = await fetch(`${process.env.VUE_APP_DEPLOY_URL}/goals/u/${userId}`, {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          }
-        });
-
-        if (response.ok) {
-          const goals = await response.json();
-          this.goals = goals;
-        }
+        const { data } = await api.get(`/goals/u/${userId}`);
+        this.goals = Array.isArray(data) ? data : [];
       } catch (error) {
-        console.error('Error loading goals:', error);
+        console.error('Error loading goals:', error.message);
+        this.showToastMessage('Could not load your goals.', 'error');
       }
     },
 
-    calculateMetrics() {
-      if (!this.transactions.length) return;
-
-      const currentMonth = new Date().getMonth();
-      const currentYear = new Date().getFullYear();
-      
-      const thisMonthTransactions = this.transactions.filter(t => {
-        const date = new Date(t.date);
-        return date.getMonth() === currentMonth && date.getFullYear() === currentYear;
-      });
-
-      this.monthlyIncome = thisMonthTransactions
-        .filter(t => t.type === 'Income')
-        .reduce((sum, t) => sum + t.amount, 0);
-
-      this.monthlyExpense = thisMonthTransactions
-        .filter(t => t.type === 'Expense')
-        .reduce((sum, t) => sum + t.amount, 0);
-
-      // Calculate current balance from latest transaction
-      const sortedTransactions = [...this.transactions].sort((a, b) => new Date(b.date) - new Date(a.date));
-      this.currentBalance = sortedTransactions.length > 0 ? sortedTransactions[0].balance || 0 : 0;
-    },
-
-    loadSmartInsights() {
-      // Generate AI insights based on transaction data
-      this.smartInsights = [
-        {
-          id: 1,
-          type: 'positive',
-          icon: 'fa-solid fa-chart-line',
-          title: this.$t('spendingTrend'),
-          description: this.$t('spendingTrendDesc')
-        },
-        {
-          id: 2,
-          type: 'warning',
-          icon: 'fa-solid fa-exclamation-triangle',
-          title: this.$t('budgetAlert'),
-          description: this.$t('budgetAlertDesc')
-        }
-      ];
+    replaceGoal(goal) {
+      const index = this.goals.findIndex((g) => g._id === goal._id);
+      if (index !== -1) this.goals.splice(index, 1, goal);
+      else this.goals.push(goal);
     },
 
     // Goal methods
@@ -773,72 +734,69 @@ export default {
       this.selectedGoal = null
     },
     
-    // Event handlers
-    handleGoalAdded(goal) {
-      this.goals.push(goal)
-      this.showToastMessage('Goal added successfully!', 'success')
-    },
-    
-    handleGoalUpdated(updatedGoal) {
-      const index = this.goals.findIndex(g => g._id === updatedGoal._id)
-      if (index !== -1) {
-        this.goals.splice(index, 1, updatedGoal)
-        this.showToastMessage('Goal updated successfully!', 'success')
-      }
-    },
-    
-    handleMoneyAdded(data) {
-      const { goalId, amount } = data
-      const goal = this.goals.find(g => g._id === goalId)
-      if (goal) {
-        goal.currentAmount += amount
-        this.showToastMessage(`$${this.formatNumber(amount)} added to ${goal.title}!`, 'success')
-      }
-    },
-    
-    async handleTransactionSubmit(transaction) {
+    async handleGoalEdit(goal) {
       try {
-        const userId = this.$store.getters["users/userId"];
-        if (!userId) {
-          throw new Error("User not authenticated");
-        }
-
-        // Calculate balance (you may need to implement this properly)
-        let newBalance = this.currentBalance + (transaction.type === 'Income' ? transaction.amount : -transaction.amount);
-        
-        const transactionData = {
-          ...transaction,
-          userId,
-          balance: newBalance,
-          date: transaction.date || new Date().toISOString()
-        };
-
-        const response = await fetch(`${process.env.VUE_APP_DEPLOY_URL}/transactions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          },
-          body: JSON.stringify(transactionData)
-        })
-        
-        if (response.ok) {
-          const newTransaction = await response.json()
-          this.transactions.push(newTransaction)
-          this.showToastMessage('Transaction added successfully!', 'success')
-          this.showAddTransactionModal = false
-          this.resetTransactionForm()
-          // Reload transactions to get latest data
-          await this.loadTransactions()
-        } else {
-          throw new Error('Failed to add transaction')
-        }
+        const { data } = await api.put(`/goals/${goal._id}`, goal);
+        this.replaceGoal(data.updatedGoal);
+        this.showToastMessage('Goal updated!', 'success');
       } catch (error) {
-        console.error('Error adding transaction:', error)
-        this.showToastMessage('Error adding transaction', 'error')
+        this.showToastMessage(this.apiError(error, 'Could not update the goal.'), 'error');
       }
     },
-    
+
+    async handleAddMoney(amount) {
+      const goal = this.selectedGoal;
+      if (!goal) return;
+      try {
+        const { data } = await api.post(`/goals/${goal._id}/contributions`, { amount: Number(amount) });
+        this.replaceGoal(data);
+        this.showToastMessage(`$${this.formatNumber(amount)} added to ${data.title}!`, 'success');
+      } catch (error) {
+        this.showToastMessage(this.apiError(error, 'Could not add the money.'), 'error');
+      }
+    },
+
+    async deleteGoal(goal) {
+      if (!window.confirm(`Delete the goal "${goal.title}"?`)) return;
+      try {
+        await api.delete(`/goals/${goal._id}`);
+        this.goals = this.goals.filter((g) => g._id !== goal._id);
+        this.showToastMessage('Goal deleted.', 'success');
+      } catch (error) {
+        this.showToastMessage(this.apiError(error, 'Could not delete the goal.'), 'error');
+      }
+    },
+
+    /** The server's message for a failed request, or a fallback. */
+    apiError(error, fallback) {
+      const body = error?.response?.data;
+      return body?.error?.message || body?.message || fallback;
+    },
+
+    async handleTransactionSubmit(transaction) {
+      const amount = Number(transaction.amount);
+      if (!transaction.type || !transaction.description || !Number.isFinite(amount) || amount === 0) {
+        this.showToastMessage('Choose a type, a description and an amount.', 'error');
+        return;
+      }
+      try {
+        // The server signs the amount from the type and carries the running balance forward.
+        await api.post('/transactions', {
+          description: transaction.description,
+          amount: Math.abs(amount),
+          type: transaction.type,
+          category: transaction.category || undefined,
+          date: transaction.date || new Date().toISOString(),
+        });
+        this.showToastMessage('Transaction added!', 'success');
+        this.showAddTransactionModal = false;
+        this.resetTransactionForm();
+        await this.loadTransactions();
+      } catch (error) {
+        this.showToastMessage(this.apiError(error, 'Could not add the transaction.'), 'error');
+      }
+    },
+
     editTransaction(transaction) {
       // Handle transaction editing
       console.log('Edit transaction:', transaction)
@@ -846,23 +804,14 @@ export default {
     
     async deleteTransaction(transaction) {
       try {
-        const response = await fetch(`${process.env.VUE_APP_DEPLOY_URL}/transactions/${transaction._id}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          }
-        })
-        
-        if (response.ok) {
-          this.transactions = this.transactions.filter(t => t._id !== transaction._id)
-          this.showToastMessage('Transaction deleted successfully!', 'success')
-        }
+        await api.delete(`/transactions/${transaction._id}`);
+        this.transactions = this.transactions.filter((t) => t._id !== transaction._id);
+        this.showToastMessage('Transaction deleted.', 'success');
       } catch (error) {
-        console.error('Error deleting transaction:', error)
-        this.showToastMessage('Error deleting transaction', 'error')
+        this.showToastMessage(this.apiError(error, 'Could not delete the transaction.'), 'error');
       }
     },
-    
+
     handleInsightAction(action) {
       switch (action) {
         case 'create-budget':
@@ -942,50 +891,19 @@ export default {
 
     async handleGoalSubmit(goal) {
       try {
-        const userId = this.$store.getters["users/userId"];
-        if (!userId) {
-          throw new Error("User not authenticated");
-        }
-
-        const goalData = {
-          ...goal,
-          userId,
-          currentAmount: goal.currentAmount || 0,
-          createdAt: new Date().toISOString()
-        };
-
-        const response = await fetch(`${process.env.VUE_APP_DEPLOY_URL}/goals`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          },
-          body: JSON.stringify(goalData)
-        });
-
-        if (response.ok) {
-          const newGoal = await response.json();
-          this.goals.push(newGoal);
-          this.showToastMessage('Goal added successfully!', 'success');
-          this.showAddGoalModal = false;
-          // Reload goals to get latest data
-          await this.loadGoals();
-        } else {
-          throw new Error('Failed to add goal');
-        }
+        // Only the fields a goal has; the server sets the owner from the session.
+        const { title, category, description, targetAmount, currentAmount, startDate, endDate } = goal;
+        const { data } = await api.post('/goals', { title, category, description, targetAmount, currentAmount: currentAmount || 0, startDate, endDate });
+        this.replaceGoal(data);
+        this.activeView = 'goals';
+        this.showToastMessage('Goal added!', 'success');
       } catch (error) {
-        console.error('Error adding goal:', error);
-        this.showToastMessage('Error adding goal', 'error');
+        this.showToastMessage(this.apiError(error, 'Could not add the goal.'), 'error');
       }
     },
 
-    handleExternalTransactionAdded(transaction) {
-      // Handle external transaction added
-      console.log('External transaction added:', transaction);
-      this.transactions.push(transaction);
-      this.showToastMessage('External transaction added successfully!', 'success');
-      this.showAddTransactionModal = false;
-      this.resetTransactionForm();
+    handleExternalTransactionAdded() {
+      // Recorded from the chat: reload so the balance and charts include it.
       this.loadTransactions();
     },
 
@@ -1379,10 +1297,18 @@ export default {
   font-weight: 500;
 }
 
+.progress-info {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
 .progress-percentage {
   font-size: 0.9rem;
   font-weight: 600;
   color: #1a1a1a;
+  margin-left: auto;
+  padding-left: 8px;
 }
 
 .progress-bar {

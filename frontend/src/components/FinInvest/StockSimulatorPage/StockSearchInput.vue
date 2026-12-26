@@ -53,7 +53,7 @@
                 <span class="stock-name">{{ stock.name }}</span>
               </div>
               <div class="stock-meta">
-                <span class="stock-price">${{ formatPrice(stock.price) }}</span>
+                <span v-if="stock.price != null" class="stock-price">${{ formatPrice(stock.price) }}</span>
                 <span
                   class="stock-change"
                   :class="getChangeClass(stock.change)"
@@ -124,7 +124,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { debounce } from "lodash";
 import TradingViewSearchService from "@/services/TradingViewSearchService";
 import {
@@ -186,18 +186,22 @@ const recentSearches = ref([]);
 const maxSuggestions = 8;
 
 // Methods
+// The parent's v-model updates on every keystroke; only the search is debounced,
+// so a quick click on Buy never sees an old symbol.
 const handleInputCombined = () => {
-  handleInputTest();
+  emit("update:modelValue", searchQuery.value);
   handleInput();
 };
 
-const handleInputTest = () => {
-  console.log("handleInputTest called - input is working!", searchQuery.value);
-};
+// The parent can change the value too (clearing the form after an order).
+watch(
+  () => props.modelValue,
+  (value) => {
+    if (value !== searchQuery.value) searchQuery.value = value || "";
+  }
+);
 
 const handleInput = debounce(async () => {
-  console.log("handleInput called with:", searchQuery.value); // Debug log
-  emit("update:modelValue", searchQuery.value);
 
   if (searchQuery.value.trim().length < 2) {
     suggestions.value = [];
@@ -210,9 +214,7 @@ const handleInput = debounce(async () => {
   showSuggestions.value = true; // Ensure suggestions are shown
 
   try {
-    console.log("Calling searchStocks..."); // Debug log
     const results = await searchStocks(searchQuery.value);
-    console.log("Search results received:", results); // Debug log
     suggestions.value = results.slice(0, maxSuggestions);
   } catch (error) {
     console.error("Error searching stocks:", error);
@@ -224,11 +226,9 @@ const handleInput = debounce(async () => {
 
 const searchStocks = async (query) => {
   try {
-    console.log("Searching for:", query); // Debug log
 
     // Use TradingView-compatible search service
     const results = await TradingViewSearchService.searchStocks(query);
-    console.log("TradingView-compatible search results:", results);
     
     return results || [];
 
@@ -246,7 +246,6 @@ const searchStocks = async (query) => {
     // }
 
     // Approach 3: Enhanced fallback with broader search
-    console.log("Using enhanced fallback search for:", query);
 
     const enhancedStockList = [
       // Tech Giants
@@ -456,8 +455,6 @@ const searchStocks = async (query) => {
         stock.symbol.toLowerCase().includes(query.toLowerCase()) ||
         stock.name.toLowerCase().includes(query.toLowerCase())
     );
-
-    console.log("Search results:", filtered);
     return filtered;
   } catch (error) {
     console.error("Error in searchStocks:", error);
@@ -466,7 +463,6 @@ const searchStocks = async (query) => {
 };
 
 const selectStock = (stock) => {
-  console.log("selectStock called with:", stock); // Debug log
 
   // Validate stock object
   if (!stock || !stock.symbol) {
@@ -493,8 +489,6 @@ const selectStock = (stock) => {
     exchange: exchange,
     fullSymbol: fullSymbol,
   };
-
-  console.log("Emitting stock-selected with:", enhancedStock); // Debug log
   // Emit events
   emit("update:modelValue", stock.symbol); // Display symbol for input
   emit("stock-selected", enhancedStock); // Enhanced symbol for TradingView
@@ -545,7 +539,6 @@ const handleKeydown = (event) => {
         }
       } else if (suggestions.value.length > 0) {
         // Auto-select first suggestion if none is highlighted
-        console.log("Auto-selecting first suggestion:", suggestions.value[0]); // Debug log
         selectStock(suggestions.value[0]);
       } else if (searchQuery.value.trim().length >= 2) {
         // Try to find exact match in popular stocks
@@ -555,7 +548,6 @@ const handleKeydown = (event) => {
             searchQuery.value.trim().toLowerCase()
         );
         if (exactMatch) {
-          console.log("Found exact match in popular stocks:", exactMatch); // Debug log
           selectStock(exactMatch);
         }
       }
@@ -568,16 +560,19 @@ const handleKeydown = (event) => {
 };
 
 // Utility functions
+// Popular and recent stocks carry no quote, so price and change may be missing.
 const formatPrice = (price) => {
+  if (!Number.isFinite(Number(price))) return "—";
   return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(price);
+  }).format(Number(price));
 };
 
 const formatChange = (change) => {
-  const sign = change >= 0 ? "+" : "";
-  return `${sign}${change.toFixed(2)}`;
+  const n = Number(change);
+  if (change == null || !Number.isFinite(n)) return "";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(2)}`;
 };
 
 const getChangeClass = (change) => {

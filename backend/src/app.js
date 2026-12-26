@@ -17,7 +17,7 @@ import chatRoute from "../Endpoints/services/chatRoute.js";
 import cryptoRoute from "../Endpoints/trading/cryptoRoute.js";
 import stockRoute from "../Endpoints/finance/stockRoute.js";
 import stockTransactionRoute from "../Endpoints/finance/stockTransactionRoute.js";
-import goalRoute from "../Endpoints/finance/goalRoute.js";
+import goalRoutes from "./modules/goals/goals.routes.js";
 import transactionRoute from "../Endpoints/finance/transactionRoute.js";
 import proxyRoute from "../Endpoints/services/proxyRoute.js";
 import chatStockRoute from "../Endpoints/services/subChat/chatStockRoute.js";
@@ -80,7 +80,7 @@ export function createApp({ sessionStore } = {}) {
   router.use("/", cryptoRoute);
   router.use("/", stockRoute);
   router.use("/", stockTransactionRoute);
-  router.use("/", goalRoute);
+  router.use("/", goalRoutes);
   router.use("/", transactionRoute);
   router.use("/", proxyRoute);
   router.use("/", chatStockRoute);

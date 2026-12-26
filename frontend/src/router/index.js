@@ -87,6 +87,7 @@ const routes = [
     path: "/goal",
     name: "GoalPage",
     component: GoalPage,
+    meta: { requiresAuth: true },
   },
   {
     path: "/market",

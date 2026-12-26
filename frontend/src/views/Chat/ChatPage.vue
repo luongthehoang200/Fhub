@@ -151,7 +151,7 @@ export default {
 		}
 		this.syncChatBodyScrollLock();
 	},
-	beforeDestroy() {
+	beforeUnmount() {
 		document.documentElement.classList.remove("finbud-chat-mobile-lock");
 		document.body.classList.remove("finbud-chat-mobile-lock");
 		window.removeEventListener('resize', this.checkMobile);

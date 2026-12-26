@@ -22,7 +22,7 @@ export function checkOrder(order, account, limits = DEFAULT_LIMITS) {
   if (value > limits.maxOrderValue) reasons.push(`order value $${value.toFixed(2)} exceeds the $${limits.maxOrderValue} limit`);
 
   const held = account.positions[order.symbol]?.quantity || 0;
-  if (order.side === "sell" && order.quantity > held + 1e-9) reasons.push(`cannot sell ${order.quantity}; only ${held} held`);
+  if (order.side === "sell" && order.quantity > held + 1e-9) reasons.push(`cannot sell ${order.quantity} ${order.symbol}; only ${held} held`);
   if (order.side === "buy" && value > account.cash + 1e-9) reasons.push(`insufficient cash ($${account.cash.toFixed(2)} available)`);
 
   if (order.side === "buy") {

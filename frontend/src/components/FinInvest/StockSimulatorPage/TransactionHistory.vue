@@ -50,6 +50,12 @@
         
         <table v-else>
           <tbody>
+            <tr v-if="loadError" class="transaction-row">
+              <td colspan="5" class="empty-cell" role="alert">{{ loadError }}</td>
+            </tr>
+            <tr v-else-if="!filteredTransactions.length" class="transaction-row">
+              <td colspan="5" class="empty-cell">No trades yet.</td>
+            </tr>
             <tr v-for="transaction in filteredTransactions" 
                 :key="transaction._id"
                 class="transaction-row">
@@ -76,6 +82,11 @@
 <style scoped>
 .transaction-history {
   padding: 20px;
+}
+.empty-cell {
+  text-align: center;
+  color: #6b7280;
+  padding: 16px;
 }
 
 .transaction-history-header {
@@ -253,49 +264,28 @@ export default {
     const filteredTransactions = ref([]);
     const isLoading = ref(true);
 
+    const loadError = ref(null);
+
+    // Stock trades (buy/sell) filled by the server, newest first.
     const fetchTransactions = async () => {
       isLoading.value = true;
+      loadError.value = null;
       try {
-        // Ensure user data is loaded
-        await store.dispatch("users/fetchCurrentUser");
-        const userData = store.getters["users/currentUser"];
-
-        if (!userData) {
-          console.error('User data not available');
-          isLoading.value = false;
-          return;
+        let userId = store.getters["users/userId"];
+        if (!userId) {
+          await store.dispatch("users/fetchCurrentUser");
+          userId = store.getters["users/userId"];
         }
-
-        // Fetch user's transactions from API
-        const response = await api.get(`/transactions/u/${userData._id}`, {
-          withCredentials: true
-        });
-        
-        transactions.value = response.data || [];
-        filteredTransactions.value = response.data || [];
-        isLoading.value = false;
+        if (!userId) return;
+        const response = await api.get(`/stock-transactions/u/${userId}`);
+        transactions.value = Array.isArray(response.data) ? response.data : [];
+        filterTransactions();
       } catch (error) {
-        console.error('Error fetching transactions:', error);
-        // Fallback to mock data if API fails
-        transactions.value = [
-          {
-            _id: '1',
-            stockSymbol: 'AAPL',
-            quantity: 10,
-            type: 'buy',
-            price: 150.00,
-            date: new Date().toISOString()
-          },
-          {
-            _id: '2', 
-            stockSymbol: 'GOOGL',
-            quantity: 5,
-            type: 'sell',
-            price: 2800.00,
-            date: new Date(Date.now() - 86400000).toISOString()
-          }
-        ];
-        filteredTransactions.value = transactions.value;
+        console.error("Error fetching trades:", error.message);
+        transactions.value = [];
+        filteredTransactions.value = [];
+        loadError.value = "Could not load your trades.";
+      } finally {
         isLoading.value = false;
       }
     };
@@ -306,8 +296,9 @@ export default {
         return;
       }
 
-      const start = new Date(startDate.value);
-      const end = new Date(endDate.value);
+      const start = new Date(`${startDate.value}T00:00:00`);
+      // Inclusive: trades made any time on the end date count.
+      const end = new Date(`${endDate.value}T23:59:59.999`);
 
       filteredTransactions.value = transactions.value.filter(transaction => {
         const date = new Date(transaction.date);
@@ -323,11 +314,8 @@ export default {
       });
     };
 
-    const calculateTotal = (action, price, quantity) => {
-      const total = price * quantity;
-      const fee = 0.01 * total;
-      return action === 'buy' ? total + fee : total - fee;
-    };
+    // The simulator charges no fees: the amount is price times shares.
+    const calculateTotal = (action, price, quantity) => Number(price) * Number(quantity);
 
     const goToTransactionHistory = () => {
       window.location.href = "https://www.google.com/";
@@ -342,6 +330,7 @@ export default {
       endDate,
       filteredTransactions,
       isLoading,
+      loadError,
       filterTransactions,
       formatDate,
       calculateTotal,
