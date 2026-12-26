@@ -85,7 +85,12 @@ transactionRoute
     isAuthenticated,
     validate(createSchema),
     asyncHandler(async (req, res) => {
-      const { description, amount, date, type, category, balance } = req.body;
+      const { description, date, type, category, balance } = req.body;
+      // The form takes a positive number and a type; the stored amount is signed
+      // (expenses negative), which the running balance and the charts rely on.
+      let { amount } = req.body;
+      if (/^expense$/i.test(type)) amount = -Math.abs(amount);
+      else if (/^income$/i.test(type)) amount = Math.abs(amount);
       const userId = ownerFor(req);
       // Without a client-supplied balance, the server carries the running balance
       // forward from the user's latest transaction (the chat assistant relies on this).
@@ -119,7 +124,7 @@ transactionRoute
   .get(
     isOwnerOrAdmin,
     asyncHandler(async (req, res) => {
-      res.status(200).json(await Transaction.find({ userId: req.params.userId }));
+      res.status(200).json(await Transaction.find({ userId: req.params.userId }).sort({ date: 1, _id: 1 }));
     })
   )
   .delete(

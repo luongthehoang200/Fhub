@@ -16,7 +16,7 @@ Financial data and portfolio management:
 - `stockTransactionRoute.js` - Stock trading operations
 - `transactionRoute.js` - General financial transactions
 - `portfolioRoute.js` - Portfolio management endpoints
-- `goalRoute.js` - Financial goal tracking
+- Goals moved to `src/modules/goals/goals.routes.js`
 - `finCoinRouter.js` - FinCoin virtual currency system
 - `finCompareRoute.js` - Financial product comparison tools
 
